@@ -73,6 +73,73 @@ describe('TransferServiceManager', () => {
   });
 
   describe('getQuote', () => {
+    it('returns known quotes while route discovery runs separately', async () => {
+      const pair = { sendAssetId: BTC, receiveAssetId: LBTC };
+      const known = createMockService('Known', [BTC, LBTC], [pair]);
+      const dynamic = createMockService('Dynamic', [BTC, LBTC], []);
+      vi.mocked(known.getQuote).mockResolvedValue(makeQuote('1', 'Known'));
+      vi.mocked(dynamic.getQuote).mockResolvedValue(makeQuote('2', 'Dynamic'));
+      let finish!: () => void;
+      dynamic.refreshCapabilities = vi.fn(
+        () =>
+          new Promise<void>((done) => {
+            finish = () => {
+              vi.mocked(dynamic.getSupportedPairs).mockReturnValue([pair]);
+              done();
+            };
+          })
+      );
+      const manager = new TransferServiceManager([dynamic, known]);
+      const discovery = manager.refreshCapabilities();
+      try {
+        expect((await manager.getQuote(BTC, LBTC, '0.01')).serviceName).toBe('Known');
+        expect(dynamic.getQuote).not.toHaveBeenCalled();
+        expect(dynamic.refreshCapabilities).toHaveBeenCalledOnce();
+      } finally {
+        finish();
+        await discovery;
+      }
+      expect((await manager.getQuote(BTC, LBTC, '0.01')).serviceName).toBe('Dynamic');
+      expect(dynamic.refreshCapabilities).toHaveBeenCalledOnce();
+    });
+
+    it('quotes discovered pairs without waiting for capability refresh', async () => {
+      const pair = { sendAssetId: BTC, receiveAssetId: LBTC };
+      const known = createMockService('Known', [BTC, LBTC], [pair]);
+      const unrelated = createMockService('Unrelated', [], []);
+      vi.mocked(known.getQuote).mockResolvedValue(makeQuote('1', 'Known'));
+      known.refreshCapabilities = vi.fn();
+      unrelated.refreshCapabilities = vi.fn();
+      const manager = new TransferServiceManager([known, unrelated]);
+      await manager.getQuote(BTC, LBTC, '0.01');
+      expect(known.refreshCapabilities).not.toHaveBeenCalled();
+      expect(unrelated.refreshCapabilities).not.toHaveBeenCalled();
+      await expect(manager.getQuote(BTC, LBTC, '0.01', { excludeServices: ['Known'] })).rejects.toBeInstanceOf(TransferNoRouteError);
+      expect(known.getQuote).toHaveBeenCalledOnce();
+    });
+
+    it('excludes Layerswap for MCP even when it has the best quote', async () => {
+      const pair = { sendAssetId: BTC, receiveAssetId: LBTC };
+      const layerswap = createMockService('Layerswap', [], [pair]);
+      const other = createMockService('Other', [], [pair]);
+      vi.mocked(layerswap.getQuote).mockResolvedValue(makeQuote('1'));
+      vi.mocked(other.getQuote).mockResolvedValue(makeQuote('0.0098'));
+      layerswap.refreshCapabilities = vi.fn();
+      const manager = new TransferServiceManager([layerswap, other]);
+      const quote = await manager.getQuote(BTC, LBTC, '0.01', { excludeServices: ['Layerswap'] });
+      expect(quote.serviceName).toBe('Other');
+      expect(layerswap.getQuote).not.toHaveBeenCalled();
+      expect(layerswap.refreshCapabilities).not.toHaveBeenCalled();
+    });
+
+    it('compares receive amounts beyond JavaScript floating-point precision', async () => {
+      const pair = { sendAssetId: BTC, receiveAssetId: LBTC };
+      const first = createMockService('First', [], [pair]);
+      const best = createMockService('Best', [], [pair]);
+      vi.mocked(first.getQuote).mockResolvedValue(makeQuote('0.100000000000000001'));
+      vi.mocked(best.getQuote).mockResolvedValue(makeQuote('0.100000000000000002'));
+      expect((await new TransferServiceManager([first, best]).getQuote(BTC, LBTC, '0.1')).serviceName).toBe('Best');
+    });
     it('delegates to single provider for a pair', async () => {
       const s1 = createMockService('A', [BTC, LBTC], [{ sendAssetId: BTC, receiveAssetId: LBTC }]);
       const quote = makeQuote('0.0098');

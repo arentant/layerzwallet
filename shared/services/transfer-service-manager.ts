@@ -2,6 +2,7 @@ import { getAssetInfo } from '../models/asset-info';
 import { AssetId } from '../types/asset';
 import { ITransferService, TimelineStep, TransferExecution, TransferNoRouteError, TransferPair, TransferPairInfo, TransferQuote, TransferStatus } from '../types/transfer';
 import { getExchangeTimelineSteps } from './transfer-service-sideshift';
+import BigNumber from 'bignumber.js';
 
 function humanizeError(error: any): string {
   if (error?.statusCode === 403 || error?.message?.includes('Access denied')) return 'access denied';
@@ -30,6 +31,14 @@ export class TransferServiceManager {
 
   constructor(services: ITransferService[]) {
     this.services = services;
+  }
+
+  getService(name: string): ITransferService | undefined {
+    return this.services.find((service) => service.name === name);
+  }
+
+  async refreshCapabilities(): Promise<void> {
+    await Promise.allSettled(this.services.map((service) => service.refreshCapabilities?.()));
   }
 
   getSupportedPairs(): TransferPair[] {
@@ -65,8 +74,8 @@ export class TransferServiceManager {
     throw new TransferNoRouteError(this.buildNoRouteMessage(sendAsset, receiveAsset));
   }
 
-  async getQuote(sendAsset: AssetId, receiveAsset: AssetId, sendAmount: string): Promise<TransferQuote> {
-    const candidates = this.getServicesForPair(sendAsset, receiveAsset);
+  async getQuote(sendAsset: AssetId, receiveAsset: AssetId, sendAmount: string, options?: { excludeServices?: readonly string[] }): Promise<TransferQuote> {
+    const candidates = this.getServicesForPair(sendAsset, receiveAsset).filter((service) => !options?.excludeServices?.includes(service.name));
     if (candidates.length === 0) {
       throw new TransferNoRouteError(this.buildNoRouteMessage(sendAsset, receiveAsset));
     }
@@ -96,7 +105,7 @@ export class TransferServiceManager {
     }
 
     // Pick best quote: highest receiveAmount = best rate for user
-    successfulQuotes.sort((a, b) => parseFloat(b.quote.receiveAmount) - parseFloat(a.quote.receiveAmount));
+    successfulQuotes.sort((a, b) => new BigNumber(b.quote.receiveAmount).comparedTo(a.quote.receiveAmount) || 0);
 
     const best = successfulQuotes[0];
     best.quote.serviceName = best.service.name;

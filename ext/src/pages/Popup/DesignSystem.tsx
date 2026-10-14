@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ClipboardCopy } from 'lucide-react';
 
 import { capitalizeFirstLetter } from '@shared/modules/string-utils';
+import type { TransferControls } from '@shared/components/TransferForm';
 
 export const SelectFeeSlider: React.FC<
   {
@@ -468,6 +469,21 @@ export const Select: React.FC<React.SelectHTMLAttributes<HTMLSelectElement>> = (
     }}
   />
 );
+
+export const transferControls: TransferControls = {
+  Button,
+  Input,
+  Select: ({ ariaLabel, value, options, onChange, disabled }) => (
+    <Select aria-label={ariaLabel} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
+      {options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </Select>
+  ),
+  ConfirmButton: ({ onClick, ...props }) => <HodlButton {...props} onHold={onClick} />,
+};
 
 // Card Component
 export const Card: React.FC<{ children: React.ReactNode }> = ({ children }) => (

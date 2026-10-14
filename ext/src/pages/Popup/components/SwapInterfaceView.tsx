@@ -11,13 +11,19 @@ import { getSwapPairs, getSwapProvidersList, getSwapTargetName } from '@shared/m
 import { NETWORK_LIQUID, NETWORK_STACKS, Networks } from '@shared/types/networks';
 import { SwapPair, SwapPlatform, SwapOptions, SO_LIQUID_USDT, SO_ROOTSTOCK_USDT, SO_STACKS_STX } from '@shared/types/swap';
 import { BackgroundCaller } from '../../../modules/background-caller';
-import { Button, Input } from '../DesignSystem';
+import { LayerzStorage } from '../../../class/layerz-storage';
+import { AskMnemonicContext } from '../../../hooks/AskMnemonicContext';
+import { TransferForm } from '@shared/components/TransferForm';
+import { toAssetId } from '@shared/models/asset-info';
+import { useTransferService } from '@shared/hooks/useTransferService';
+import { useWalletTransferAvailability } from '@shared/hooks/useSupportedTransferPairs';
+import { Button, Input, transferControls } from '../DesignSystem';
 
 interface SwapInterfaceViewProps {
   fromNetwork: SwapOptions;
 }
 
-const SwapInterfaceView: React.FC<SwapInterfaceViewProps> = ({ fromNetwork }) => {
+const PartnerSwapInterface: React.FC<SwapInterfaceViewProps> = ({ fromNetwork }) => {
   const navigate = useNavigate();
   const [amount, setAmount] = useState<string>('');
   const [targetNetwork, setTargetNetwork] = useState<SwapOptions>();
@@ -137,6 +143,33 @@ const SwapInterfaceView: React.FC<SwapInterfaceViewProps> = ({ fromNetwork }) =>
 
       {error && <div style={{ color: 'red' }}>{error}</div>}
     </div>
+  );
+};
+
+const SwapInterfaceView: React.FC<SwapInterfaceViewProps> = ({ fromNetwork }) => {
+  const { accountNumber } = useContext(AccountNumberContext);
+  const { askMnemonic } = useContext(AskMnemonicContext);
+  const [usePartners, setUsePartners] = useState(false);
+  const asset = toAssetId(`native:${fromNetwork}`);
+  const { targets, hasSavedTransfers } = useWalletTransferAvailability(useTransferService(LayerzStorage), asset, accountNumber);
+  const canCompare = asset && (targets.length > 0 || hasSavedTransfers);
+  return (
+    <>
+      {canCompare && !usePartners ? (
+        <TransferForm
+          key={`${asset}:${accountNumber}`}
+          storage={LayerzStorage}
+          background={BackgroundCaller}
+          account={accountNumber}
+          asset={asset}
+          controls={transferControls}
+          requestMnemonic={askMnemonic}
+        />
+      ) : (
+        <PartnerSwapInterface fromNetwork={fromNetwork} />
+      )}
+      {canCompare ? <Button onClick={() => setUsePartners((value) => !value)}>{usePartners ? 'Compare native quotes' : 'Other swap routes'}</Button> : null}
+    </>
   );
 };
 

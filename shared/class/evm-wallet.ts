@@ -6,7 +6,7 @@ import { signTypedData, SignTypedDataVersion, TypedMessage } from '@metamask/eth
 import { getChainIdByNetwork, getRpcProvider } from '../models/network-getters';
 import { getTokenInfo } from '../models/token-list';
 import { Networks } from '../types/networks';
-import { SendQuote, SendQuoteRequest } from '../types/send-quote';
+import { SendExecutionOptions, SendQuote, SendQuoteRequest } from '../types/send-quote';
 import { StringNumber } from '../types/string-number';
 import { TokenInfo } from '../types/token-info';
 import { hexStr } from '../modules/string-utils';
@@ -249,6 +249,13 @@ export class EvmWallet implements InterfaceSendQuotable {
       tx = await this.createPaymentTransaction(request.fromAddress, request.toAddress, request.amount);
     }
 
+    if (request.evmData !== undefined) {
+      if (request.tokenId || !/^0x(?:[0-9a-fA-F]{2})*$/.test(request.evmData)) throw new Error('Invalid EVM transaction data');
+      tx.data = request.evmData;
+      // Calldata changes intrinsic gas; the simple-transfer 21000 limit is insufficient.
+      tx.gasLimit = await getRpcProvider(this.network).estimateGas({ from: tx.from, to: tx.to, value: tx.value, data: tx.data });
+    }
+
     const feeData = await this.getFeeData(this.network);
     const prepared = await this.prepareTransaction(tx, this.network, feeData);
 
@@ -290,12 +297,13 @@ export class EvmWallet implements InterfaceSendQuotable {
     };
   }
 
-  async executeSendQuote(quote: SendQuote, mnemonic?: string, accountNumber?: number): Promise<string> {
+  async executeSendQuote(quote: SendQuote, mnemonic?: string, accountNumber?: number, options?: SendExecutionOptions): Promise<string> {
     assert(this.network, 'EvmWallet.network must be set before calling executeSendQuote');
     assert(mnemonic, 'mnemonic is required for EVM executeSendQuote');
     assert(accountNumber !== undefined, 'accountNumber is required for EVM executeSendQuote');
 
     const signedTx = await this.signTransaction(quote._prepared as TransactionRequest, mnemonic, accountNumber);
+    await options?.beforeBroadcast?.({ rawTransaction: signedTx, transactionHash: ethers.keccak256(signedTx) });
     return await this.broadcastTransaction(this.network, signedTx);
   }
 

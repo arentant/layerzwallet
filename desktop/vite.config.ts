@@ -209,6 +209,8 @@ export default defineConfig(({ mode }) => {
       ...expoPublicDefines,
       // Keep Breez explicit/last: guarantees a '' fallback (never undefined) for the adapter + warning.
       'process.env.EXPO_PUBLIC_BREEZ_API_KEY': JSON.stringify(breezApiKey),
+      'process.env.EXPO_PUBLIC_LAYERSWAP_API_KEY': JSON.stringify(process.env.EXPO_PUBLIC_LAYERSWAP_API_KEY ?? env.EXPO_PUBLIC_LAYERSWAP_API_KEY ?? ''),
+      'process.env.EXPO_PUBLIC_LAYERSWAP_ENABLED': JSON.stringify(process.env.EXPO_PUBLIC_LAYERSWAP_ENABLED ?? env.EXPO_PUBLIC_LAYERSWAP_ENABLED ?? 'false'),
       'process.env.NODE_ENV': JSON.stringify(mode),
       'process.browser': JSON.stringify(true),
       __DEV__: JSON.stringify(mode !== 'production'),

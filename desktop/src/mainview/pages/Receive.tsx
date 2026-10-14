@@ -2,6 +2,8 @@ import React, { useCallback, useContext, useEffect, useRef, useState } from 'rea
 import writeQR from '@paulmillr/qr';
 import { AddressBubble } from '../components/home/AddressBubble';
 import { WalletToolButton } from '../components/home/WalletToolButton';
+import { useLayerswapDepositAvailability } from '@shared/hooks/useLayerswapDeposit';
+import { useTransferService } from '@shared/hooks/useTransferService';
 import { AccountNumberContext } from '@shared/hooks/AccountNumberContext';
 import { BackgroundCaller } from '../modules/background-caller';
 import { NetworkContext } from '@shared/hooks/NetworkContext';
@@ -17,6 +19,10 @@ import { ThemedText } from '../components/ThemedText';
 import './Home.css';
 import { NETWORK_ARK, NETWORK_ARK_MUTINYNET, NETWORK_SPARK, NETWORK_STACKS, Networks } from '@shared/types/networks';
 import { walletCanHaveTokens } from '@shared/class/wallets/interface-can-have-tokens';
+import { toAssetId } from '@shared/models/asset-info';
+import { DepositForm } from '@shared/components/TransferForm';
+import { transferControls } from './DesignSystem';
+import { LayerzStorage } from '../class/layerz-storage';
 
 export type ReceiveTokenProps = {
   network: Networks;
@@ -26,10 +32,13 @@ const Receive: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [address, setAddress] = useState<string>('');
+  const [externalDeposit, setExternalDeposit] = useState(false);
   const { network: networkFromContext } = useContext(NetworkContext);
   const networkParam = searchParams.get('network');
   const network = (networkParam ?? networkFromContext) as Networks;
   const { accountNumber } = useContext(AccountNumberContext);
+  const asset = toAssetId(`native:${network}`);
+  const canReceiveExternal = useLayerswapDepositAvailability(useTransferService(LayerzStorage), asset, accountNumber);
   const [imgSrc, setImgSrc] = useState('');
   const [oldBalance, setOldBalance] = useState<StringNumber>('');
   const { balance } = useBalance(network, accountNumber, BackgroundCaller);
@@ -138,14 +147,36 @@ const Receive: React.FC = () => {
 
   const networkTitle = `Receive on ${network.charAt(0).toUpperCase() + network.slice(1)}`;
 
-  const wrapPage = (content: React.ReactNode) => (
+  const wrapPage = (content: React.ReactNode, title = networkTitle, onBack = () => navigate('/home')) => (
     <RadialGradientScreen network={network} className="home-screen">
-      <ScreenSendHeader network={network} title={networkTitle} onBackPress={() => navigate('/home')} testID="receive-back-button" />
+      <ScreenSendHeader network={network} title={title} onBackPress={onBack} testID="receive-back-button" />
       <div className="home-subpage-shell">{content}</div>
     </RadialGradientScreen>
   );
 
   // If an account-based token was received, show dedicated success block (separate from native balance success)
+  if (externalDeposit && canReceiveExternal && asset) {
+    return wrapPage(
+      <DepositForm
+        key={`${asset}:${accountNumber}`}
+        storage={LayerzStorage}
+        background={BackgroundCaller}
+        account={accountNumber}
+        asset={asset}
+        controls={transferControls}
+        renderInstructions={(depositAddress) => (
+          <>
+            <div style={{ background: 'white', padding: 24, width: 'fit-content', margin: '0 auto' }}>
+              <img alt="Deposit address QR code" width={200} height={200} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(writeQR(depositAddress, 'svg', { border: 4 }) as string)}`} />
+            </div>
+            <AddressBubble address={depositAddress} showCopyButton={true} />
+          </>
+        )}
+      />,
+      'Receive from another network',
+      () => setExternalDeposit(false)
+    );
+  }
   if ((network === NETWORK_STACKS || network === NETWORK_SPARK || network === NETWORK_ARK || network === NETWORK_ARK_MUTINYNET) && stacksTokenReceiveInfo) {
     return wrapPage(
       <div style={{ position: 'relative' }}>
@@ -278,6 +309,7 @@ const Receive: React.FC = () => {
       ) : null}
 
       <AddressBubble address={address} showCopyButton={true} />
+      {canReceiveExternal ? <WalletToolButton onClick={() => setExternalDeposit(true)}>Receive from another network</WalletToolButton> : null}
     </div>
   );
 };

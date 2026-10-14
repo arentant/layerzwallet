@@ -1,6 +1,11 @@
 import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import writeQR from '@paulmillr/qr';
-import { AddressBubble, WideButton } from './DesignSystem';
+import { AddressBubble, WideButton, transferControls } from './DesignSystem';
+import { DepositForm } from '@shared/components/TransferForm';
+import { LayerzStorage } from '../../class/layerz-storage';
+import { toAssetId } from '@shared/models/asset-info';
+import { useLayerswapDepositAvailability } from '@shared/hooks/useLayerswapDeposit';
+import { useTransferService } from '@shared/hooks/useTransferService';
 import { AccountNumberContext } from '@shared/hooks/AccountNumberContext';
 import { BackgroundCaller } from '../../modules/background-caller';
 import { NetworkContext } from '@shared/hooks/NetworkContext';
@@ -17,8 +22,11 @@ import { walletCanHaveTokens } from '@shared/class/wallets/interface-can-have-to
 const Receive: React.FC = () => {
   const navigate = useNavigate();
   const [address, setAddress] = useState<string>('');
+  const [externalDeposit, setExternalDeposit] = useState(false);
   const { network } = useContext(NetworkContext);
   const { accountNumber } = useContext(AccountNumberContext);
+  const asset = toAssetId(`native:${network}`);
+  const canReceiveExternal = useLayerswapDepositAvailability(useTransferService(LayerzStorage), asset, accountNumber);
   const [imgSrc, setImgSrc] = useState('');
   const [oldBalance, setOldBalance] = useState<StringNumber>('');
   const { balance } = useBalance(network, accountNumber, BackgroundCaller);
@@ -126,6 +134,30 @@ const Receive: React.FC = () => {
   }, [accountNumber, network]);
 
   // If an account-based token was received, show dedicated success block (separate from native balance success)
+  if (externalDeposit && canReceiveExternal && asset) {
+    return (
+      <div style={{ width: '100%', height: '100%', overflowY: 'auto', padding: 20, boxSizing: 'border-box' }}>
+        <ThemedText type="headline">Receive from another network</ThemedText>
+        <DepositForm
+          key={`${asset}:${accountNumber}`}
+          storage={LayerzStorage}
+          background={BackgroundCaller}
+          account={accountNumber}
+          asset={asset}
+          controls={transferControls}
+          renderInstructions={(depositAddress) => (
+            <>
+              <div style={{ background: 'white', padding: 24, width: 'fit-content', margin: '0 auto' }}>
+                <img alt="Deposit address QR code" width={200} height={200} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(writeQR(depositAddress, 'svg', { border: 4 }) as string)}`} />
+              </div>
+              <AddressBubble address={depositAddress} showCopyButton={true} />
+            </>
+          )}
+        />
+        <WideButton onClick={() => setExternalDeposit(false)}>Receive directly</WideButton>
+      </div>
+    );
+  }
   if ((network === NETWORK_STACKS || network === NETWORK_SPARK || network === NETWORK_ARK || network === NETWORK_ARK_MUTINYNET) && stacksTokenReceiveInfo) {
     return (
       <div style={{ position: 'relative' }}>
@@ -259,6 +291,7 @@ const Receive: React.FC = () => {
       ) : null}
 
       <AddressBubble address={address} showCopyButton={true} />
+      {canReceiveExternal ? <WideButton onClick={() => setExternalDeposit(true)}>Receive from another network</WideButton> : null}
 
       <style>
         {`

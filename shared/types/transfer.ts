@@ -1,4 +1,5 @@
 import type { AssetId } from './asset';
+import type { SendQuoteRequest } from './send-quote';
 export { ASSET_IDS, ASSET_IDS as TRANSFER_ASSET_IDS, type AssetId, type AssetInfo } from './asset';
 
 export type Denomination = 'Native' | 'Fiat';
@@ -21,6 +22,9 @@ export interface TransferQuote {
   receiveAsset: AssetId;
   sendAmount: string;
   receiveAmount: string;
+  /** Provider's minimum destination amount after slippage. */
+  minimumReceiveAmount?: string;
+  slippage?: string;
   /** Human-readable rate, e.g. "1 BTC = 120,000 USDT" */
   rate: string;
   /** Fee amount as a human-readable string (e.g. "0.0003") in the send asset */
@@ -43,10 +47,10 @@ export interface TransferQuote {
   serviceErrors?: { service: string; message: string }[];
 }
 
-export type TransferStatus = 'waiting' | 'pending' | 'confirming' | 'claimable' | 'completed' | 'failed' | 'refunded' | 'expired';
+export type TransferStatus = 'waiting' | 'pending' | 'confirming' | 'claimable' | 'refunding' | 'completed' | 'failed' | 'refunded' | 'expired';
 
 export function isActiveStatus(status: TransferStatus): boolean {
-  return status === 'waiting' || status === 'pending' || status === 'confirming' || status === 'claimable';
+  return status === 'waiting' || status === 'pending' || status === 'confirming' || status === 'claimable' || status === 'refunding';
 }
 
 export function isTerminalStatus(status: TransferStatus): boolean {
@@ -75,6 +79,8 @@ export function getStatusLabel(status: TransferStatus, execution?: TransferExecu
       return 'Failed';
     case 'refunded':
       return 'Refunded';
+    case 'refunding':
+      return 'Refund in progress';
     case 'expired':
       return 'Expired';
     default:
@@ -129,6 +135,11 @@ interface BaseTransferExecution {
   providerId?: string;
   /** On-chain deposit txid (user's send transaction) */
   depositTxid?: string;
+  minimumReceiveAmount?: string;
+  failureReason?: string;
+  transactionHashes?: string[];
+  /** Signed bytes are persisted before broadcast for safe recovery. */
+  signedTransaction?: { rawTransaction: string; transactionHash: string };
 }
 
 /** User deposits to an external address, provider settles to user. Used by SideShift, Garden, Symbiosis. */
@@ -185,10 +196,12 @@ export type TransferExecution = DepositAddressExecution | NativeClaimExecution |
 export function getRelatedTxids(exec: TransferExecution): string[] {
   const txids: string[] = [];
   if (exec.depositTxid) txids.push(exec.depositTxid);
+  else if (exec.signedTransaction) txids.push(exec.signedTransaction.transactionHash);
+  if (exec.transactionHashes) txids.push(...exec.transactionHashes);
   if (exec.type === EXECUTION_CLAIM && exec.claimTxid) txids.push(exec.claimTxid);
   if (exec.type === EXECUTION_CLAIM && exec.receiveTransferId) txids.push(exec.receiveTransferId);
   if (exec.type === EXECUTION_SPARK_EXIT && exec.coopExitTxid) txids.push(exec.coopExitTxid);
-  return txids;
+  return [...new Set(txids)];
 }
 
 /** Thrown when no provider can service a given asset pair */
@@ -201,16 +214,28 @@ export class TransferNoRouteError extends Error {
   }
 }
 
+export class TransferQuoteChangedError extends Error {
+  constructor(
+    public readonly quote: TransferQuote,
+    public readonly execution?: TransferExecution,
+    message = 'The transfer changed. Review the updated quote before continuing.'
+  ) {
+    super(message);
+    this.name = 'TransferQuoteChangedError';
+  }
+}
+
 /**
  * Service interface for the transfer/swap flow.
  * Each provider implements this interface. TransferServiceManager aggregates multiple providers.
  */
-export interface ITransferService {
+export interface ITransferService extends Partial<RecoverableTransferFunding> {
   /** Human-readable provider name (e.g. "SideShift", "Fake") */
   readonly name: string;
 
   /** Get all supported directional pairs */
   getSupportedPairs(): TransferPair[];
+  refreshCapabilities?(): Promise<void>;
 
   /** Get pair info (min/max/rate) for a specific send/receive pair */
   getPairInfo?(sendAsset: AssetId, receiveAsset: AssetId): Promise<TransferPairInfo>;
@@ -243,4 +268,13 @@ export interface ITransferService {
    * Must throw if the executionId is unknown, expired, or already executed.
    */
   executeInstantSwap?(executionId: string): Promise<TransferExecution>;
+}
+
+/** Complete capability for reviewing and safely resuming persisted wallet funding. */
+export interface RecoverableTransferFunding {
+  getPreparedExecution(executionId: string, accountNumber: number): Promise<TransferExecution>;
+  preparedQuote(execution: TransferExecution): Promise<TransferQuote>;
+  fundingRequest(execution: TransferExecution): SendQuoteRequest;
+  revalidate(execution: TransferExecution, reviewedQuote: TransferQuote): Promise<void>;
+  saveSignedTransaction(execution: TransferExecution, signed: NonNullable<TransferExecution['signedTransaction']>): Promise<void>;
 }

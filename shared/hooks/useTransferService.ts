@@ -10,12 +10,13 @@ import { SparkExitTransferService } from '../services/transfer-service-spark-exi
 import { SymbiosisTransferService } from '../services/transfer-service-symbiosis';
 import { IStorage } from '../types/IStorage';
 import { ITransferService } from '../types/transfer';
+import { LayerswapApi } from '../services/layerswap-api';
+import { LayerswapTransferService, layerswapEnabled } from '../services/transfer-service-layerswap';
 
 let _instance: TransferServiceManager | undefined;
 let _nativeDepositService: NativeDepositTransferService | undefined;
 let _flashnetService: FlashnetTransferService | undefined;
 let _sparkExitService: SparkExitTransferService | undefined;
-
 export function setNativeDepositSwapsFetcher(fn: NativeDepositSwapsFetcher): void {
   _nativeDepositService?.setSwapsFetcher(fn);
 }
@@ -52,6 +53,9 @@ export function getTransferServiceManager(): TransferServiceManager | undefined 
 export function useTransferService(storage: IStorage): TransferServiceManager {
   if (!_instance) {
     const services: ITransferService[] = [];
+
+    // Rollout controls new transfers; saved transfers still need tracking and recovery.
+    services.push(new LayerswapTransferService(storage, new LayerswapApi(process.env.EXPO_PUBLIC_LAYERSWAP_API_KEY || ''), layerswapEnabled()));
 
     services.push(new SideshiftTransferService(storage, 'uYB9AagC9'));
     if (process.env.EXPO_PUBLIC_GARDEN_APP_ID) {

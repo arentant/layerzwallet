@@ -1,4 +1,4 @@
-import { SendQuote, SendQuoteRequest } from '../../types/send-quote';
+import { SendExecutionOptions, SendQuote, SendQuoteRequest } from '../../types/send-quote';
 
 /**
  * Represents trait of a wallet: that wallet can prepare a send transaction (quote)
@@ -18,7 +18,7 @@ export interface InterfaceSendQuotable {
    *   their own secret (Breez, ARK, Spark) ignore this.
    * @param accountNumber - Required for EVM. Others ignore.
    */
-  executeSendQuote(quote: SendQuote, mnemonic?: string, accountNumber?: number): Promise<string>;
+  executeSendQuote(quote: SendQuote, mnemonic?: string, accountNumber?: number, options?: SendExecutionOptions): Promise<string>;
 }
 
 const REQUIRED_METHODS = ['getSendQuote', 'executeSendQuote'] as const satisfies ReadonlyArray<keyof InterfaceSendQuotable>;

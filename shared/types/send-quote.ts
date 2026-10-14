@@ -10,6 +10,14 @@ export interface SendQuoteRequest {
   feeRate?: number;
   /** Optional memo (Stacks, etc.) */
   memo?: string;
+  /** Hex-encoded bytes for a zero-value Bitcoin OP_RETURN output. */
+  opReturnHex?: string;
+  /** Exact provider-supplied EVM transaction data. */
+  evmData?: string;
+}
+
+export interface SendExecutionOptions {
+  beforeBroadcast?: (signed: { rawTransaction: string; transactionHash: string }) => Promise<void>;
 }
 
 export interface SendQuote {

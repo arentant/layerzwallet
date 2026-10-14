@@ -36,11 +36,24 @@ import { McpTunnelStatusRow } from '../components/mcp/McpTunnelStatusRow';
 import { RadialGradientScreen } from '../components/home/RadialGradientScreen';
 import { getNetworkImageUrl } from '../utils/network-assets';
 import './Home.css';
+import { useTransferService } from '@shared/hooks/useTransferService';
+import { useWalletTransferAvailability } from '@shared/hooks/useSupportedTransferPairs';
+import { toAssetId } from '@shared/models/asset-info';
+import { ArrowLeftRight } from 'lucide-react';
+import { TransferForm } from '@shared/components/TransferForm';
+import { transferControls } from './DesignSystem';
+import { LayerzStorage } from '../class/layerz-storage';
+import { BackgroundCaller } from '../modules/background-caller';
+import { AskMnemonicContext } from '../hooks/AskMnemonicContext';
 
 const Home: React.FC = () => {
   const navigate = useNavigate();
   const { network, setNetwork } = useContext(NetworkContext);
   const { accountNumber, setAccountNumber } = useContext(AccountNumberContext);
+  const { askMnemonic } = useContext(AskMnemonicContext);
+  const swapAsset = toAssetId(`native:${network}`);
+  const { targets: transferTargets, hasSavedTransfers } = useWalletTransferAvailability(useTransferService(LayerzStorage), swapAsset, accountNumber);
+  const canOpenTransfers = transferTargets.length > 0 || hasSavedTransfers;
   // Lightning and USDT are not supported on desktop, so hide them from the network selector.
   const availableNetworks = useAvailableNetworks().filter((n) => n !== NETWORK_LIGHTNING && n !== NETWORK_LIGHTNING_TESTNET && n !== NETWORK_USDT);
   const networkIconUrl = getNetworkImageUrl(network);
@@ -58,6 +71,7 @@ const Home: React.FC = () => {
   const isSendSupported = isAccountBasedNetwork || isEvmNetwork || isBitcoinNetwork || isLiquidNetwork;
 
   const [showActivateModal, setShowActivateModal] = useState(false);
+  const [showSwap, setShowSwap] = useState(false);
   const activateDismissedRef = useRef(false);
 
   useEffect(() => {
@@ -167,9 +181,21 @@ const Home: React.FC = () => {
           <div className="home-actions">
             <HomeActionButton title="Receive" icon={ArrowDownLeft} onClick={handleReceive} testId="ReceiveButton" />
             {isSendSupported ? <HomeActionButton title="Send" icon={ArrowUpRight} onClick={handleSend} testId="SendButton" /> : null}
+            {canOpenTransfers ? <HomeActionButton title="Swap" icon={ArrowLeftRight} onClick={() => setShowSwap((value) => !value)} testId="NativeSwapButton" /> : null}
           </div>
         ) : null}
 
+        {showSwap && swapAsset && canOpenTransfers && accountNumber !== MCP_BALANCE_ACCOUNT_NUMBER ? (
+          <TransferForm
+            key={`${network}:${accountNumber}`}
+            storage={LayerzStorage}
+            background={BackgroundCaller}
+            account={accountNumber}
+            asset={swapAsset}
+            controls={transferControls}
+            requestMnemonic={askMnemonic}
+          />
+        ) : null}
         <TokensView />
         <NftsView />
       </div>

@@ -1,0 +1,27 @@
+appId: com.layerzwallet.mobile
+---
+# Opt-in only: use an unlocked development wallet on Bitcoin or a supported EVM network.
+# Build with a mainnet partner key and the feature flag enabled. Never clears wallet data.
+- launchApp
+- assertVisible:
+    id: 'ReceiveButton'
+- tapOn:
+    id: 'ReceiveButton'
+- scrollUntilVisible:
+    element:
+      id: 'LayerswapReceiveButton'
+    direction: DOWN
+- tapOn:
+    id: 'LayerswapReceiveButton'
+- extendedWaitUntil:
+    visible:
+      id: 'LayerswapSourcePicker'
+    timeout: 30000
+- assertVisible: 'Receive from another network'
+- assertVisible:
+    id: 'LayerswapRefundAddress'
+- tapOn:
+    id: 'LayerswapSourcePicker'
+- assertVisible: 'Select source network and token'
+- tapOn: 'Close menu'
+# Deliberately stop before generating instructions or sending a payment.

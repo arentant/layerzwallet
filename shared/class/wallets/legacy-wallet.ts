@@ -423,7 +423,7 @@ export class LegacyWallet extends AbstractWallet {
 
       if (t.script?.hex) {
         // setting length for coinselect lib manually as it is not aware of our field `hex`
-        t.script.length = t.script.hex.length / 2 - 4;
+        t.script.length = t.script.hex.length / 2;
       }
     }
 

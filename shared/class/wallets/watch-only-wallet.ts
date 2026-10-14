@@ -10,7 +10,7 @@ import { ECPairFactory } from 'ecpair';
 
 import * as BlueElectrum from '../../blue_modules/BlueElectrum';
 import { CommonTransaction } from '../../types/common-transaction';
-import { SendQuote, SendQuoteRequest } from '../../types/send-quote';
+import { SendExecutionOptions, SendQuote, SendQuoteRequest } from '../../types/send-quote';
 import { AbstractWallet } from './abstract-wallet';
 import { HDSegwitBech32Wallet } from './hd-segwit-bech32-wallet';
 import { InterfaceSendQuotable } from './interface-send-quotable';
@@ -343,7 +343,13 @@ export class WatchOnlyWallet extends LegacyWallet implements InterfaceSendQuotab
 
     const feeRate = request.feeRate ?? (await BlueElectrum.estimateFee(6));
     const changeAddress = await this.getChangeAddressAsync();
-    const targets = [{ address: request.toAddress, value: Number(request.amount) }];
+    if (!/^\d+$/.test(request.amount) || !Number.isSafeInteger(Number(request.amount))) throw new Error('Invalid Bitcoin amount');
+    const targets: Parameters<HDSegwitBech32Wallet['createTransaction']>[1] = [{ address: request.toAddress, value: Number(request.amount) }];
+    if (request.opReturnHex !== undefined) {
+      if (!/^(?:[0-9a-fA-F]{2}){1,80}$/.test(request.opReturnHex)) throw new Error('Invalid Bitcoin OP_RETURN payload');
+      const script = bitcoin.script.compile([bitcoin.opcodes.OP_RETURN, Buffer.from(request.opReturnHex, 'hex')]);
+      targets.push({ value: 0, script: { hex: Buffer.from(script).toString('hex') } });
+    }
 
     const { fee, psbt } = this.createTransaction(this.getUtxo(), targets, feeRate, changeAddress);
 
@@ -355,7 +361,7 @@ export class WatchOnlyWallet extends LegacyWallet implements InterfaceSendQuotab
     };
   }
 
-  async executeSendQuote(quote: SendQuote, mnemonic?: string, _accountNumber?: number): Promise<string> {
+  async executeSendQuote(quote: SendQuote, mnemonic?: string, _accountNumber?: number, options?: SendExecutionOptions): Promise<string> {
     if (!mnemonic) throw new Error('mnemonic is required for Bitcoin executeSendQuote');
 
     const { psbt } = quote._prepared as { psbt: bitcoin.Psbt };
@@ -386,6 +392,7 @@ export class WatchOnlyWallet extends LegacyWallet implements InterfaceSendQuotab
 
     psbt.finalizeAllInputs();
     const tx = psbt.extractTransaction();
+    await options?.beforeBroadcast?.({ rawTransaction: tx.toHex(), transactionHash: tx.getId() });
     if (!BlueElectrum.mainConnected) await BlueElectrum.connectMain();
     await BlueElectrum.broadcastV2(tx.toHex());
     return tx.getId();

@@ -6,18 +6,17 @@ export const test = base.extend<{
   context: BrowserContext;
   extensionId: string;
 }>({
-  context: async ({ context }, use) => {
-    const pathToExtension = require('path').join(__dirname, '../../../build');
+  // Playwright requires destructuring even when this fixture has no dependencies.
+  // eslint-disable-next-line no-empty-pattern
+  context: async ({}, use) => {
+    const pathToExtension = process.env.PLAYWRIGHT_EXTENSION_PATH || require('path').join(__dirname, '../../../build');
     // const userDataDir = '/tmp/test-user-data-dir';
     const userDataDir = '';
     const context_ = await chromium.launchPersistentContext(userDataDir, {
-      headless: false,
+      channel: 'chromium',
+      headless: true,
       // slowMo: 2000, // uncomment to make tests run slower to debug
-      args: [
-        `--headless=new`, // experimental // comment out for headed mode
-        `--disable-extensions-except=${pathToExtension}`,
-        `--load-extension=${pathToExtension}`,
-      ],
+      args: [`--disable-extensions-except=${pathToExtension}`, `--load-extension=${pathToExtension}`],
     });
     await use(context_);
     await context_.close();

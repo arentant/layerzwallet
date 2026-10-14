@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import type { TransferControls } from '@shared/components/TransferForm';
+import { WalletToolButton } from '../components/home/WalletToolButton';
 
 import { capitalizeFirstLetter } from '@shared/modules/string-utils';
 
@@ -519,6 +521,12 @@ export const Select: React.FC<React.SelectHTMLAttributes<HTMLSelectElement> & { 
       }}
     />
   );
+};
+
+export const transferControls: TransferControls = {
+  Button: WalletToolButton,
+  Input,
+  Select: (props) => <DropdownSelect {...props} variant="form" />,
 };
 
 // Card Component

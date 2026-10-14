@@ -47,6 +47,7 @@ function setupProvider({ nativeBalance, tokenBalance }: { nativeBalance: bigint;
 
   const provider = {
     getBalance: vi.fn().mockResolvedValue(nativeBalance),
+    estimateGas: vi.fn().mockResolvedValue(23500n),
     call: vi.fn().mockResolvedValue(encodedBalance),
   };
 
@@ -71,6 +72,36 @@ describe('EvmWallet getSendQuote balance checks', () => {
 
     expect(quote.fee).toBe(GAS_FEE);
     expect(quote.request.amount).toBe('1000000000000');
+  });
+
+  it('retains provider calldata and estimates the larger intrinsic gas cost', async () => {
+    const w = createWallet();
+    setupProvider({ nativeBalance: 10000000000000n });
+    vi.mocked(w.createPaymentTransaction).mockResolvedValue({ from: FROM, to: TO, value: 1000n, gasLimit: 21000n });
+    await w.getSendQuote({ fromAddress: FROM, toAddress: TO, amount: '1000', evmData: '0x1234abcd' });
+    expect(w.prepareTransaction).toHaveBeenCalledWith(expect.objectContaining({ to: TO, value: 1000n, data: '0x1234abcd', gasLimit: 23500n }), NETWORK_ROOTSTOCK, expect.anything());
+    await expect(w.getSendQuote({ fromAddress: FROM, toAddress: TO, amount: '1000', evmData: '0xwrong' })).rejects.toThrow('Invalid EVM');
+  });
+
+  it('persists signed EVM bytes before broadcasting and aborts on persistence failure', async () => {
+    const w = createWallet();
+    vi.spyOn(w, 'signTransaction').mockResolvedValue('0x1234');
+    const broadcast = vi.spyOn(w, 'broadcastTransaction').mockResolvedValue('hash');
+    const persist = vi.fn(async () => {
+      expect(broadcast).not.toHaveBeenCalled();
+    });
+    const quote = { request: { toAddress: TO, amount: '1000' }, fee: '1', feeTicker: 'RBTC', _prepared: {} };
+    await w.executeSendQuote(quote, 'seed', 0, { beforeBroadcast: persist });
+    expect(persist).toHaveBeenCalledWith(expect.objectContaining({ rawTransaction: '0x1234' }));
+    broadcast.mockClear();
+    await expect(
+      w.executeSendQuote(quote, 'seed', 0, {
+        beforeBroadcast: async () => {
+          throw new Error('storage failed');
+        },
+      })
+    ).rejects.toThrow('storage failed');
+    expect(broadcast).not.toHaveBeenCalled();
   });
 
   it('native send: throws when balance < amount + fee', async () => {

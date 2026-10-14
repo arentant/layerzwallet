@@ -4,7 +4,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Animated, ScrollView, Share, StyleSheet, TextInput, View } from 'react-native';
 import Pressable from '../components/Pressable';
 import QRCode from 'react-native-qrcode-svg';
 
@@ -22,6 +22,14 @@ import { NETWORK_SPARK, NETWORK_STACKS, Networks } from '@shared/types/networks'
 import { getGradientPrimaryColor } from '@/utils/gradientUtils';
 import { walletCanHaveTokens } from '@shared/class/wallets/interface-can-have-tokens';
 import { overlayBackground } from '@shared/constants/Colors';
+import Button from '@/components/Button';
+import { getAssetInfo, toAssetId } from '@shared/models/asset-info';
+import { AssetId } from '@shared/types/asset';
+import { useTransferService } from '@shared/hooks/useTransferService';
+import { useLayerswapDeposit, useLayerswapDepositAvailability } from '@shared/hooks/useLayerswapDeposit';
+import { getStatusLabel } from '@shared/types/transfer';
+import { LayerzStorage } from '@/src/class/layerz-storage';
+import { ActionPopupButton } from '@/components/ActionPopupButton';
 
 export type ReceiveTokenProps = {
   network: Networks;
@@ -32,7 +40,10 @@ export default function ReceiveScreen() {
   const params = useLocalSearchParams<ReceiveTokenProps>();
   const network = (params.network ?? networkFromContext) as Networks;
   const { accountNumber } = useContext(AccountNumberContext);
+  const asset = toAssetId(`native:${network}`);
+  const canReceiveExternal = useLayerswapDepositAvailability(useTransferService(LayerzStorage), asset, accountNumber);
   const [address, setAddress] = useState('');
+  const [externalDeposit, setExternalDeposit] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [oldBalance, setOldBalance] = useState<StringNumber>('');
   const [isCopied, setIsCopied] = useState(false);
@@ -246,6 +257,45 @@ export default function ReceiveScreen() {
     );
   };
 
+  const receiveQr = (value: string) => (
+    <QRCode
+      testID="AddressQrCode"
+      value={value}
+      size={320}
+      backgroundColor="#ffffff"
+      color="black"
+      logo={require('@/assets/images/logo-qr.png')}
+      logoSize={70}
+      logoMargin={6}
+      logoBackgroundColor="#000000"
+      logoBorderRadius={12}
+    />
+  );
+  if (externalDeposit && canReceiveExternal && asset) {
+    return (
+      <RadialGradientScreen network={network}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <ScreenHeader title="Receive from another network" />
+        <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+          <IncomingDepositForm
+            key={`${asset}:${accountNumber}`}
+            asset={asset}
+            account={accountNumber}
+            renderInstructions={(depositAddress) => (
+              <>
+                <View style={styles.qrContainer}>{receiveQr(depositAddress)}</View>
+                <ThemedText selectable style={styles.addressDisplay}>
+                  {depositAddress}
+                </ThemedText>
+                <Button title="Copy deposit address" onPress={() => void Clipboard.setStringAsync(depositAddress)} />
+              </>
+            )}
+          />
+          <Button title="Receive directly" variant="secondary" onPress={() => setExternalDeposit(false)} />
+        </ScrollView>
+      </RadialGradientScreen>
+    );
+  }
   if ((network === NETWORK_STACKS || network === NETWORK_SPARK) && stacksTokenReceiveInfo) {
     return (
       <RadialGradientScreen network={network}>
@@ -294,23 +344,13 @@ export default function ReceiveScreen() {
 
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <View style={styles.contentContainer}>
+          {canReceiveExternal ? <Button title="Receive from another network" testID="LayerswapReceiveButton" onPress={() => setExternalDeposit(true)} /> : null}
           <View style={styles.qrSection}>
             {!isLoading && address ? (
               <Pressable onPress={handleCopyAddress} onPressIn={handlePressIn} onPressOut={handlePressOut} testID="CopyAddressButton" disabled={!address || isCopied || isSharing}>
                 <Animated.View style={[styles.qrAndAddressContainer, { transform: [{ scale: pressScaleAnim }] }]}>
                   <View style={styles.qrContainer} testID="QrContainer">
-                    <QRCode
-                      testID="AddressQrCode"
-                      value={address}
-                      size={320}
-                      backgroundColor={'#ffffff'}
-                      color="black"
-                      logo={require('@/assets/images/logo-qr.png')}
-                      logoSize={70}
-                      logoMargin={6}
-                      logoBackgroundColor={'#000000'}
-                      logoBorderRadius={12}
-                    />
+                    {receiveQr(address)}
                   </View>
 
                   <View style={styles.addressContainer}>
@@ -371,7 +411,129 @@ export default function ReceiveScreen() {
   );
 }
 
+function IncomingDepositForm({ asset, account, renderInstructions }: { asset: AssetId; account: number; renderInstructions: (address: string) => React.ReactNode }) {
+  const flow = useLayerswapDeposit(useTransferService(LayerzStorage), BackgroundExecutor, asset, account);
+  const [selected, setSelected] = useState('');
+  const [amount, setAmount] = useState('');
+  const [refund, setRefund] = useState('');
+  const sourceKey = (source: (typeof flow.sources)[number]) => `${source.network.name}:${source.token.contract || source.token.asset || source.token.symbol}`;
+  const source = flow.sources.find((item) => sourceKey(item) === selected);
+  const session = flow.session;
+  const info = getAssetInfo(asset);
+  return (
+    <View style={{ gap: 16, paddingVertical: 20 }}>
+      <ThemedText>
+        Receive {info.ticker} on {info.networkDisplayName} in this pocket.
+      </ThemedText>
+      {flow.canCreate ? (
+        <>
+          <ActionPopupButton
+            title="Select source network and token"
+            actions={flow.sources.map((item) => ({
+              children: (
+                <ThemedText>
+                  {item.token.symbol} · {item.network.display_name}
+                </ThemedText>
+              ),
+              onClick: () => {
+                setSelected(sourceKey(item));
+                setRefund('');
+                flow.reset();
+              },
+            }))}
+          >
+            <Button
+              title={source ? `${source.token.symbol} · ${source.network.display_name}` : flow.loading ? 'Loading routes…' : 'Select network and token'}
+              disabled={flow.busy || flow.loading || !flow.sources.length}
+              testID="LayerswapSourcePicker"
+            />
+          </ActionPopupButton>
+          <ThemedText>Amount</ThemedText>
+          <TextInput
+            style={styles.depositInput}
+            value={amount}
+            keyboardType="decimal-pad"
+            editable={!flow.busy}
+            onChangeText={(value) => {
+              setAmount(value);
+              flow.reset();
+            }}
+            testID="LayerswapDepositAmount"
+          />
+          <ThemedText>Refund address on the source network</ThemedText>
+          <TextInput style={styles.depositInput} value={refund} autoCapitalize="none" autoCorrect={false} editable={!flow.busy} onChangeText={setRefund} testID="LayerswapRefundAddress" />
+          <ThemedText>Use a refund address you control on the source network. Your wallet or exchange may charge a separate network or withdrawal fee.</ThemedText>
+          <Button
+            title="Review deposit"
+            loading={flow.busy}
+            disabled={!source || !amount || flow.busy}
+            onPress={() => source && void flow.fetchQuote(source, amount)}
+            testID="LayerswapReviewDeposit"
+          />
+        </>
+      ) : (
+        <ThemedText>New deposits are unavailable. Select a saved deposit below.</ThemedText>
+      )}
+      {flow.error ? <ThemedText accessibilityRole="alert">{flow.error}</ThemedText> : null}
+      {flow.quote && !session ? (
+        <>
+          <ThemedText>
+            Estimated receive: {String(flow.quote.quote.receive_amount)} {info.ticker}
+          </ThemedText>
+          <ThemedText>
+            Minimum receive: {String(flow.quote.quote.min_receive_amount)} {info.ticker}
+          </ThemedText>
+          <ThemedText>
+            Provider fee (included): {String(flow.quote.quote.total_fee)} {flow.quote.source.token.symbol}
+          </ThemedText>
+          <Button title="Get deposit instructions" loading={flow.busy} disabled={flow.busy || !refund} onPress={() => void flow.create(refund)} testID="LayerswapCreateDeposit" />
+        </>
+      ) : null}
+      {session ? (
+        <View style={{ gap: 16 }} testID="LayerswapDepositInstructions">
+          <ThemedText>{getStatusLabel(session.status)}</ThemedText>
+          <ThemedText>
+            {session.settledAmount ? 'Received' : 'Estimated receive'}: {session.settledAmount ?? session.receiveAmount} {info.ticker}. Minimum at review:{' '}
+            {session.reviewedMinimumReceiveAmount ?? session.minimumReceiveAmount} {info.ticker}.
+          </ThemedText>
+          <ThemedText>
+            Send exactly {session.amount} {session.source.token.symbol} on {session.source.network.display_name}.
+          </ThemedText>
+          {session.status === 'waiting' && !session.needsReview ? (
+            renderInstructions(session.actions[0].to_address!)
+          ) : (
+            <ThemedText>Follow the transfer status before sending another payment.</ThemedText>
+          )}
+          {session.failureReason ? <ThemedText>{session.failureReason}</ThemedText> : null}
+          {session.transactionHashes?.map((hash) => (
+            <ThemedText selectable key={hash}>
+              {hash}
+            </ThemedText>
+          ))}
+        </View>
+      ) : null}
+      {flow.sessions
+        .filter((item) => item.destinationAsset === asset)
+        .map((item) => (
+          <Button
+            key={item.id}
+            title={`${item.amount} ${item.source.token.symbol} · ${item.needsReview ? 'Review updated terms' : getStatusLabel(item.status)}`}
+            variant="secondary"
+            disabled={flow.busy}
+            onPress={() => {
+              setSelected(sourceKey(item.source));
+              setAmount(item.amount);
+              setRefund(item.refundAddress);
+              void flow.open(item);
+            }}
+          />
+        ))}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  depositInput: { height: 50, backgroundColor: overlayBackground, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)', borderRadius: 16, paddingHorizontal: 16, color: 'white' },
   scrollContent: {
     flexGrow: 1,
     paddingHorizontal: 16,

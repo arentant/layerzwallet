@@ -66,6 +66,8 @@ The desktop app uses [Bun](https://bun.sh) (see `desktop/bun.lock`), not npm.
 
 ## Tests
 
+Layerswap API setup, rollout gates, and validation: [shared/features/layerswap/README.md](shared/features/layerswap/README.md).
+
 TBD
 
 ## e2e (ext)

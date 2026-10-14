@@ -15,6 +15,13 @@ export function toAssetId(value: string | undefined | null): AssetId | undefined
   return isAssetId(value) ? value : undefined;
 }
 
+/** Assets supported by the Bitcoin/EVM wallet transfer UI. */
+export function isBitcoinOrEvmMainnetAsset(asset: AssetId): boolean {
+  const info = getAssetInfo(asset);
+  const network = AllNetworkInfos[info.network];
+  return !network.isTestnet && (info.network === NETWORK_BITCOIN || !!network.isEVM);
+}
+
 function getNativeName(network: Networks): string {
   const displayName = AllNetworkInfos[network].displayName;
   const ticker = AllNetworkInfos[network].ticker;

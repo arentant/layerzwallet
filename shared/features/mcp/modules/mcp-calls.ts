@@ -2184,7 +2184,7 @@ export function registerWalletMcpCalls(mcp: McpServer, deps: McpCallDeps): void 
 
         const sendAmountHuman = new BigNumber(send_amount_base_units).div(new BigNumber(10).pow(sendInfo.decimals)).toFixed();
 
-        const quote = await manager.getQuote(send_asset, receive_asset, sendAmountHuman);
+        const quote = await manager.getQuote(send_asset, receive_asset, sendAmountHuman, { excludeServices: ['Layerswap'] });
 
         // In-wallet swaps (same network, e.g. Spark AMM) settle in place, so no settle address is
         // needed. Cross-chain swaps settle to the wallet's own receive address on the destination

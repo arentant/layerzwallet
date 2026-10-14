@@ -1,5 +1,5 @@
 import React, { useContext, useEffect } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Pressable from '../components/Pressable';
 import { useRouter } from 'expo-router';
@@ -17,6 +17,7 @@ const ACTIONS_PADDING = 16;
 export default function ActionPopupModal() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const { network } = useContext(NetworkContext);
   const { getActions, clearActions } = useActionPopup();
   const { actions, title } = getActions();
@@ -71,25 +72,27 @@ export default function ActionPopupModal() {
                 <Ionicons name="close" size={20} color="white" />
               </Pressable>
             </View>
-            {actions.map((action, index) => {
-              const isSection = action.variant === 'section';
-              return (
-                <Pressable
-                  accessible={true}
-                  key={index}
-                  onPress={() => {
-                    if (!action.disabled && !isSection) {
-                      handleActionPress(action.onClick, index);
-                    }
-                  }}
-                  style={[styles.actionItem, isSection ? styles.sectionItem : null, action.disabled ? styles.actionItemDisabled : null]}
-                  activeOpacity={0.8}
-                  disabled={action.disabled || isSection}
-                >
-                  <View style={[styles.actionContent, isSection ? styles.sectionContent : null]}>{action.children}</View>
-                </Pressable>
-              );
-            })}
+            <ScrollView style={{ maxHeight: height * 0.65 }} contentContainerStyle={{ gap: ACTION_ITEM_GAP }}>
+              {actions.map((action, index) => {
+                const isSection = action.variant === 'section';
+                return (
+                  <Pressable
+                    accessible={true}
+                    key={index}
+                    onPress={() => {
+                      if (!action.disabled && !isSection) {
+                        handleActionPress(action.onClick, index);
+                      }
+                    }}
+                    style={[styles.actionItem, isSection ? styles.sectionItem : null, action.disabled ? styles.actionItemDisabled : null]}
+                    activeOpacity={0.8}
+                    disabled={action.disabled || isSection}
+                  >
+                    <View style={[styles.actionContent, isSection ? styles.sectionContent : null]}>{action.children}</View>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
           </View>
         </View>
       </View>

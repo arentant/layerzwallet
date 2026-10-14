@@ -19,6 +19,8 @@ import { WalletSerializer } from '../../modules/wallet-serializer';
 import { clearWalletCache, lazyInitWallet, setMasterSeed } from '../../modules/wallet-utils';
 import { IStorage, getSerializedStorageKey } from '../../types/IStorage';
 import { NETWORK_BITCOIN } from '../../types/networks';
+import { Transaction, script, opcodes } from 'bitcoinjs-lib';
+import { encodeLayerswapBitcoinMemo } from '../../services/transfer-service-layerswap';
 
 const { mockBroadcastV2, mockConnectMain } = vi.hoisted(() => ({
   mockBroadcastV2: vi.fn(),
@@ -79,6 +81,44 @@ describe('lazyInitWallet bitcoin derivation path', () => {
 });
 
 describe('executeSendQuote signing for a non-zero account', () => {
+  it('includes an exact Layerswap OP_RETURN output in fee selection and persists before broadcast', async () => {
+    const storage = makeMemStorage();
+    const wallet = (await lazyInitWallet(NETWORK_BITCOIN, 1, storage, storage)) as WatchOnlyWallet;
+    const hd = wallet._hdWalletInstance!;
+    vi.spyOn(wallet, 'fetchBalance').mockResolvedValue();
+    vi.spyOn(wallet, 'fetchUtxo').mockResolvedValue();
+    vi.spyOn(wallet, 'getUtxo').mockReturnValue([{ txid: 'aa'.repeat(32), vout: 0, value: 100000, address: hd._getExternalAddressByIndex(0) }]);
+    vi.spyOn(wallet, 'getChangeAddressAsync').mockResolvedValue(hd._getInternalAddressByIndex(0));
+    const memo = encodeLayerswapBitcoinMemo('9007199254740993;tail');
+    const quote = await wallet.getSendQuote({ toAddress: RECEIVER, amount: '50000', feeRate: 2, opReturnHex: memo });
+    const persist = vi.fn(async (_signed: { rawTransaction: string; transactionHash: string }) => {});
+    await wallet.executeSendQuote(quote, MNEMONIC, 1, { beforeBroadcast: persist });
+    const tx = Transaction.fromHex(persist.mock.calls[0][0].rawTransaction);
+    expect(tx.outs.find((output) => output.value === 50000n)).toBeDefined();
+    expect(tx.outs.some((output) => output.value === 0n && Buffer.from(output.script).equals(Buffer.from(script.compile([opcodes.OP_RETURN, Buffer.from(memo, 'hex')]))))).toBe(true);
+    expect(Number(quote.fee)).toBeGreaterThanOrEqual(tx.virtualSize() * 2);
+    expect(persist.mock.invocationCallOrder[0]).toBeLessThan(mockBroadcastV2.mock.invocationCallOrder[0]);
+  });
+
+  it('never broadcasts when signed-transaction persistence fails', async () => {
+    const storage = makeMemStorage();
+    const wallet = (await lazyInitWallet(NETWORK_BITCOIN, 1, storage, storage)) as WatchOnlyWallet;
+    const hd = wallet._hdWalletInstance!;
+    const { psbt, fee } = wallet.createTransaction(
+      [{ txid: 'aa'.repeat(32), vout: 0, value: 100000, address: hd._getExternalAddressByIndex(0) }],
+      [{ address: RECEIVER, value: 50000 }],
+      1,
+      hd._getInternalAddressByIndex(0)
+    );
+    await expect(
+      wallet.executeSendQuote({ request: { toAddress: RECEIVER, amount: '50000' }, fee: String(fee), feeTicker: 'BTC', _prepared: { psbt } }, MNEMONIC, 1, {
+        beforeBroadcast: async () => {
+          throw new Error('disk full');
+        },
+      })
+    ).rejects.toThrow('disk full');
+    expect(mockBroadcastV2).not.toHaveBeenCalled();
+  });
   it('signs and broadcasts a quote built for the MCP (AI Agent) account', async () => {
     const storage = makeMemStorage();
     const wallet = (await lazyInitWallet(NETWORK_BITCOIN, MCP_BALANCE_ACCOUNT_NUMBER, storage, storage)) as WatchOnlyWallet;

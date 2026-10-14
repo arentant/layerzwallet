@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import BigNumber from 'bignumber.js';
 import { useRouter } from 'expo-router';
-import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable as RNPressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { interpolate, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -11,19 +11,17 @@ import Button from '@/components/Button';
 import { ThemedText } from '@/components/ThemedText';
 import TransferAssetIcon from '@/components/transfer/TransferAssetIcon';
 import { BackgroundExecutor, getOnchainDepositAddress } from '@/src/modules/background-executor';
-import { EvmWallet } from '@shared/class/evm-wallet';
-import { InterfaceSendQuotable, walletCanSendQuote } from '@shared/class/wallets/interface-send-quotable';
 import { AccountNumberContext } from '@shared/hooks/AccountNumberContext';
 import { useAssetExchangeRate } from '@shared/hooks/useAssetExchangeRate';
 import { AllNetworkInfos } from '@shared/models/all-network-infos';
 import { getAssetInfo } from '@shared/models/asset-info';
 import { sleep } from '@shared/modules/sleep';
-import { TSupportedLazyInitWalletNetworks } from '@shared/modules/wallet-utils';
-import type { AssetId } from '@shared/types/asset';
 import type { SendQuote } from '@shared/types/send-quote';
-import { EXECUTION_CLAIM, EXECUTION_INSTANT, EXECUTION_SPARK_EXIT, type TransferExecution } from '@shared/types/transfer';
+import { EXECUTION_CLAIM, TransferQuoteChangedError, type TransferExecution } from '@shared/types/transfer';
 import { NETWORK_SPARK } from '@shared/types/networks';
 import { useTransferFlow } from '@/src/transfer/TransferFlowContext';
+import { PreparedTransfer, TransferFlowController } from '@shared/services/transfer-flow-controller';
+import { supportsRecoverableFunding } from '@shared/services/transfer-capabilities';
 
 const DISMISS_THRESHOLD = 150;
 const CLAIM_OPTIONS_HEIGHT = 40 * 2; // 2 option rows
@@ -51,11 +49,22 @@ export default function TransferConfirm() {
   const claimAnim = useSharedValue(0);
   const [expirySeconds, setExpirySeconds] = useState(() => (quote ? Math.max(0, quote.expiresAt - Math.floor(Date.now() / 1000)) : 0));
   const expiryInterval = useRef<ReturnType<typeof setInterval> | null>(null);
-  const quotableWalletRef = useRef<InterfaceSendQuotable | undefined>(undefined);
   const executionRef = useRef<TransferExecution | undefined>(undefined);
   const isConfirmingRef = useRef(false);
   const isFakeProvider = quote?.serviceName === 'Fake';
   const isNativeDeposit = quote?.serviceName === 'Native';
+  const hasRecoverableFunding = supportsRecoverableFunding(quote ? transferService.getService(quote.serviceName) : undefined);
+  const accountRef = useRef(accountNumber);
+  const flowController = useRef<TransferFlowController | undefined>(undefined);
+  useLayoutEffect(() => {
+    accountRef.current = accountNumber;
+    const controller = new TransferFlowController(transferService, BackgroundExecutor, accountNumber, () => accountRef.current);
+    flowController.current = controller;
+    return () => controller.cancel();
+  }, [transferService, accountNumber]);
+  const preparedTransferRef = useRef<PreparedTransfer | undefined>(undefined);
+  const [needsReview, setNeedsReview] = useState(false);
+  const [savedDeposit, setSavedDeposit] = useState(false);
   const isSparkDeposit = isNativeDeposit && receiveAsset ? getAssetInfo(receiveAsset).network === NETWORK_SPARK : false;
 
   useEffect(() => {
@@ -83,18 +92,19 @@ export default function TransferConfirm() {
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const getQuotableWallet = async (assetId: AssetId): Promise<InterfaceSendQuotable | undefined> => {
-    const assetInfo = getAssetInfo(assetId);
-    const networkInfo = AllNetworkInfos[assetInfo.network];
-
-    if (networkInfo.isEVM) {
-      const e = new EvmWallet();
-      e.network = assetInfo.network;
-      return e;
-    }
-
-    const wallet = await BackgroundExecutor.lazyInitWallet(assetInfo.network as TSupportedLazyInitWalletNetworks, accountNumber);
-    return walletCanSendQuote(wallet) ? wallet : undefined;
+  const prepareTransfer = async (snapshot: NonNullable<typeof quote>, previous?: TransferExecution, stillVisible: () => boolean = () => true) => {
+    const controller = flowController.current!;
+    const depositDestination = isNativeDeposit ? previous?.depositAddress || (await getOnchainDepositAddress(getAssetInfo(snapshot.receiveAsset).network, accountNumber)) : undefined;
+    const result = await controller.prepare(snapshot, previous, depositDestination);
+    if (!controller.isActive() || !stillVisible()) return;
+    preparedTransferRef.current = result;
+    executionRef.current = result.execution;
+    setPreparedExecution(result.execution);
+    setSendQuote(result.sendQuote);
+    setSavedDeposit(!!result.execution.signedTransaction && !result.execution.depositTxid);
+    setQuote(result.quote);
+    setNeedsReview(false);
+    setError('');
   };
 
   // On mount: create shift + get send quote so everything is ready for one-tap confirm
@@ -104,55 +114,24 @@ export default function TransferConfirm() {
     const prepare = async () => {
       if (!quote || !sendAsset || !receiveAsset) return;
 
-      const sendAssetInfo = getAssetInfo(sendAsset);
-      const receiveAssetInfo = getAssetInfo(receiveAsset);
-
       try {
-        const fromAddress = isFakeProvider ? 'fake-address' : await BackgroundExecutor.getAddress(sendAssetInfo.network, accountNumber);
-
-        if (preparedExecution) {
-          // Reuse previously prepared execution to avoid duplicate shifts/orders
-          executionRef.current = preparedExecution;
-        } else {
-          const settleAddress = isFakeProvider
-            ? 'fake-address'
-            : isNativeDeposit
-              ? await getOnchainDepositAddress(receiveAssetInfo.network, accountNumber)
-              : await BackgroundExecutor.getAddress(receiveAssetInfo.network, accountNumber);
-          const execution = await transferService.executeTransfer(quote, accountNumber, settleAddress, fromAddress);
-          if (cancelled) return;
+        if (isFakeProvider) {
+          const execution = preparedExecution || (await transferService.executeTransfer(quote, accountNumber, 'fake-address', 'fake-address'));
+          if (cancelled || !flowController.current?.isActive()) return;
           executionRef.current = execution;
           setPreparedExecution(execution);
-        }
-
-        const execution = executionRef.current!;
-
-        // Fake provider or no deposit address: skip send quote
-        if (isFakeProvider || !execution.depositAddress) {
-          setIsPreparing(false);
           return;
         }
-
-        const wallet = await getQuotableWallet(sendAsset);
-        if (cancelled) return;
-        if (!wallet) {
-          setError('Automated sending not supported for this network yet');
-          setIsPreparing(false);
-          return;
-        }
-        quotableWalletRef.current = wallet;
-        const amountSmallest = new BigNumber(quote.sendAmount).multipliedBy(new BigNumber(10).pow(sendAssetInfo.decimals)).toFixed(0);
-
-        const sq = await wallet.getSendQuote({
-          toAddress: execution.depositAddress,
-          amount: amountSmallest,
-          fromAddress,
-          tokenId: sendAssetInfo.tokenId,
-        });
-        if (cancelled) return;
-        setSendQuote(sq);
+        await prepareTransfer(quote, preparedExecution, () => !cancelled);
       } catch (e: any) {
-        if (!cancelled) setError(e.message || 'Failed to prepare transfer');
+        if (!cancelled) {
+          if (e instanceof TransferQuoteChangedError) {
+            setQuote(e.quote);
+            setPreparedExecution(e.execution);
+            setNeedsReview(true);
+          }
+          setError(e.message || 'Failed to prepare transfer');
+        }
       } finally {
         if (!cancelled) setIsPreparing(false);
       }
@@ -170,64 +149,47 @@ export default function TransferConfirm() {
     isConfirmingRef.current = true;
     setIsConfirming(true);
     setError('');
+    const controller = flowController.current!;
     await sleep(10);
 
     try {
-      if (isExpired) throw new Error('Quote has expired. Please go back and get a new quote.');
-      const execution = executionRef.current;
-      if (!execution) throw new Error('Transfer not ready. Please go back and try again.');
-
-      if (execution.type === EXECUTION_CLAIM) {
-        execution.autoClaim = !isSparkDeposit || claimMode === 'auto';
-      }
-
-      // Fake provider: commit and go straight to success
       if (isFakeProvider) {
+        const execution = executionRef.current;
+        if (!execution) throw new Error('Transfer not ready. Please go back and try again.');
+        if (isExpired) throw new Error('Quote has expired. Please go back and get a new quote.');
         await transferService.commitTransfer(execution);
-        setPreparedExecution(undefined);
-        setCommitted(true);
-        router.replace('/modals/transfer-success');
-        return;
+      } else {
+        if (needsReview || !preparedTransferRef.current) {
+          if (!quote) throw new Error('Quote is missing');
+          await prepareTransfer(quote, preparedExecution);
+          return;
+        }
+        const prepared = preparedTransferRef.current;
+        if (prepared.execution.type === EXECUTION_CLAIM) prepared.execution.autoClaim = !isSparkDeposit || claimMode === 'auto';
+        await controller.confirm(prepared);
       }
-
-      // Staged-execution providers (Flashnet AMM swap, Spark cooperative exit): the actual
-      // irreversible op happens here, on user confirm. For Flashnet this is the AMM trade
-      // (sync — returns 'completed'); for SparkExit this is the SDK `withdraw()` call (async —
-      // returns 'pending' or 'confirming', then polls to 'completed' via getOngoingTransfers).
-      if (execution.type === EXECUTION_INSTANT || execution.type === EXECUTION_SPARK_EXIT) {
-        const committed = await transferService.executeInstantSwap(execution.id);
-        executionRef.current = committed;
-        await transferService.commitTransfer(committed);
-        setPreparedExecution(undefined);
-        setCommitted(true);
-        router.replace('/modals/transfer-success');
-        return;
-      }
-
-      if (!sendQuote) throw new Error('Send quote not available. Please go back and try again.');
-
-      await transferService.commitTransfer(execution);
-
-      const wallet = quotableWalletRef.current;
-      if (!wallet) throw new Error('Wallet does not support send quote');
-      const mnemonic = await BackgroundExecutor.getMasterSeed();
-      const txid = await wallet.executeSendQuote(sendQuote, mnemonic, accountNumber);
-
-      // Update with deposit txid after successful send
-      execution.depositTxid = txid;
-      await transferService.commitTransfer(execution);
-
+      if (!controller.isActive()) return;
       setPreparedExecution(undefined);
       setCommitted(true);
       router.replace('/modals/transfer-success');
     } catch (e: any) {
+      if (!controller.isActive()) return;
       // If send was already broadcast, update transfer with txid
       const execution = executionRef.current;
+      if (hasRecoverableFunding) setSavedDeposit(!!execution?.signedTransaction && !execution.depositTxid);
       if (execution?.depositTxid) {
         await transferService.commitTransfer(execution);
       }
       // Clear prepared execution on failure so re-attempt starts fresh
-      setPreparedExecution(undefined);
+      if (e instanceof TransferQuoteChangedError) {
+        setQuote(e.quote);
+        setPreparedExecution(e.execution);
+        preparedTransferRef.current = undefined;
+        setNeedsReview(true);
+      } else if (!hasRecoverableFunding) {
+        setPreparedExecution(undefined);
+        preparedTransferRef.current = undefined;
+      }
       setError(e.message || 'Failed to send funds');
     } finally {
       isConfirmingRef.current = false;
@@ -236,10 +198,12 @@ export default function TransferConfirm() {
   };
 
   const handleDismiss = useCallback(() => {
+    flowController.current?.cancel();
     router.back();
   }, [router]);
 
   const animateDismiss = useCallback(() => {
+    flowController.current?.cancel();
     setSharedValue(
       translateY,
       withTiming(screenHeight, { duration: 250 }, () => {
@@ -254,6 +218,8 @@ export default function TransferConfirm() {
         setSharedValue(translateY, event.translationY);
       }
     })
+    // onEnd registers an event handler; runOnJS invokes dismissal after the gesture, outside render.
+    // eslint-disable-next-line react-hooks/refs
     .onEnd((event) => {
       if (event.translationY > DISMISS_THRESHOLD || event.velocityY > 1000) {
         runOnJS(animateDismiss)();
@@ -305,8 +271,8 @@ export default function TransferConfirm() {
   const sendFiat = sendRate && sendAmount ? `$${new BigNumber(sendAmount).multipliedBy(sendRate).toFixed(2)}` : '';
   const receiveFiat = receiveRate && receiveAmount ? `$${new BigNumber(receiveAmount).multipliedBy(receiveRate).toFixed(2)}` : '';
 
-  const isExpired = !isNativeDeposit && expirySeconds <= 0;
-  const isReady = !isPreparing && !error && !isExpired;
+  const isExpired = !isNativeDeposit && !savedDeposit && !needsReview && expirySeconds <= 0;
+  const isReady = !isPreparing && (!error || needsReview || savedDeposit) && !isExpired;
 
   if (!sendAsset || !receiveAsset || !quote) {
     router.back();
@@ -392,6 +358,22 @@ export default function TransferConfirm() {
                         <ThemedText style={styles.detailLabel}>Est. time</ThemedText>
                         <ThemedText style={styles.detailValue}>{formatTime(quote.estimatedTime)}</ThemedText>
                       </View>
+                      {hasRecoverableFunding ? (
+                        <View style={styles.detailRow} testID="ConfirmProviderFee">
+                          <ThemedText style={styles.detailLabel}>Provider fee (included)</ThemedText>
+                          <ThemedText style={styles.detailValue}>
+                            {quote.fee} {quote.feeTicker}
+                          </ThemedText>
+                        </View>
+                      ) : null}
+                      {quote.minimumReceiveAmount ? (
+                        <View style={styles.detailRow} testID="ConfirmMinimumReceive">
+                          <ThemedText style={styles.detailLabel}>Minimum receive</ThemedText>
+                          <ThemedText style={styles.detailValue}>
+                            {quote.minimumReceiveAmount} {receiveAssetInfo.ticker}
+                          </ThemedText>
+                        </View>
+                      ) : null}
 
                       {!isNativeDeposit && (
                         <View style={styles.detailRow} testID="ConfirmExpiry">
@@ -446,7 +428,13 @@ export default function TransferConfirm() {
                       <ActivityIndicator size="large" color="rgba(255, 255, 255, 0.8)" />
                     </View>
                   ) : (
-                    <Button testID="TransferConfirmButton" title="Confirm" onPress={handleConfirm} disabled={!isReady} style={styles.confirmButton} />
+                    <Button
+                      testID="TransferConfirmButton"
+                      title={needsReview ? 'Review updated quote' : savedDeposit ? 'Retry saved deposit' : 'Confirm'}
+                      onPress={handleConfirm}
+                      disabled={!isReady}
+                      style={styles.confirmButton}
+                    />
                   )}
                 </View>
               </>

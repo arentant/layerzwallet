@@ -6,6 +6,7 @@
   "homepage_url": "https://layerzwallet.com",
   "options_page": "options.html",
   "permissions": ["activeTab", "storage"],
+  "host_permissions": ["https://api.layerswap.io/*"],
   "background": {
     "service_worker": "lz.background.bundle.js"
   },

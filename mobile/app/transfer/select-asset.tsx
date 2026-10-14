@@ -14,6 +14,7 @@ import { getAssetInfo } from '@shared/models/asset-info';
 import { getIsTestnet } from '@shared/models/network-getters';
 import { AssetId } from '@shared/types/asset';
 import { useTransferFlow } from '@/src/transfer/TransferFlowContext';
+import { useSupportedTransferPairs } from '@shared/hooks/useSupportedTransferPairs';
 
 export type SelectAssetParams = {
   side: 'send' | 'receive';
@@ -32,6 +33,7 @@ export default function SelectAsset() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<SelectAssetParams>();
   const { setSendAsset, setReceiveAsset, transferService } = useTransferFlow();
+  const { pairs } = useSupportedTransferPairs(transferService);
   const [searchText, setSearchText] = useState('');
   const searchInputRef = useRef<TextInput>(null);
   const flatListRef = useRef<FlatList>(null);
@@ -47,14 +49,14 @@ export default function SelectAsset() {
   const showTestnets = useSetting('showTestnets');
   const allAssets = useMemo(() => {
     const assetSet = new Set<AssetId>();
-    for (const pair of transferService.getSupportedPairs()) {
+    for (const pair of pairs) {
       assetSet.add(pair.sendAssetId);
       assetSet.add(pair.receiveAssetId);
     }
     const assets = Array.from(assetSet);
     if (showTestnets === 'ON') return assets;
     return assets.filter((assetId) => !getIsTestnet(getAssetInfo(assetId).network));
-  }, [transferService, showTestnets]);
+  }, [pairs, showTestnets]);
 
   const filteredAssets = useMemo(() => {
     if (!searchText.trim()) return allAssets;

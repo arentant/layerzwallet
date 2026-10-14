@@ -32,6 +32,10 @@ import NftsView from './components/NftsView';
 import PartnersView from './components/PartnersView';
 import SwapInterfaceView from './components/SwapInterfaceView';
 import SwapListView from './components/SwapListView';
+import { useTransferService } from '@shared/hooks/useTransferService';
+import { useWalletTransferAvailability } from '@shared/hooks/useSupportedTransferPairs';
+import { LayerzStorage } from '../../class/layerz-storage';
+import { toAssetId } from '@shared/models/asset-info';
 import TokensView from './components/TokensView';
 import { ActionPopupButton, Button, Switch } from './DesignSystem';
 import { ReceiveLightningProps } from './ReceiveLightning';
@@ -42,6 +46,7 @@ const Home: React.FC = () => {
 
   const { network, setNetwork } = useContext(NetworkContext);
   const { accountNumber } = useContext(AccountNumberContext);
+  const { targets: transferTargets, hasSavedTransfers } = useWalletTransferAvailability(useTransferService(LayerzStorage), toAssetId(`native:${network}`), accountNumber);
   const [swapPairs, setSwapPairs] = useState<SwapPair[]>([]);
   const [showSwapInterface, setShowSwapInterface] = useState<boolean>(false);
   const [swapFromNetwork, setSwapFromNetwork] = useState<typeof SO_LIQUID_USDT | typeof SO_ROOTSTOCK_USDT | Networks>(network);
@@ -194,7 +199,7 @@ const Home: React.FC = () => {
   }, []);
 
   return (
-    <div>
+    <div style={showSwapInterface ? { width: '100%', height: '100%', overflowY: 'auto', padding: '0 16px', boxSizing: 'border-box' } : undefined}>
       <Switch items={availableNetworks} activeItem={network} onItemClick={setNetwork} />
       {getKnowMoreUrl(network) ? (
         <div style={{ textAlign: 'right' }}>
@@ -380,7 +385,7 @@ const Home: React.FC = () => {
             <RefreshCwIcon /> Swap
           </ActionPopupButton>
         ) : null
-      ) : swapPairs.length > 0 ? (
+      ) : swapPairs.length > 0 || transferTargets.length > 0 || hasSavedTransfers ? (
         <Button onClick={handleSwapClick}>
           <RefreshCwIcon /> Swap
         </Button>

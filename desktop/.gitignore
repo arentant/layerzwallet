@@ -4,3 +4,5 @@ build/
 dist/
 artifacts/
 *.tsbuildinfo
+.env
+.env*.local

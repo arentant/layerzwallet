@@ -2,18 +2,21 @@ import { AntDesign, MaterialIcons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Linking, Platform, StyleSheet, View } from 'react-native';
+import { AppState, Linking, Platform, StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Timeline from 'react-native-timeline-flatlist';
 
 import DetachedSheet from '@/components/DetachedSheet';
 import Pressable from '@/components/Pressable';
+import Button from '@/components/Button';
+import { useTransferFlow } from '@/src/transfer/TransferFlowContext';
 import { ThemedText } from '@/components/ThemedText';
 import { LayerzStorage } from '@/src/class/layerz-storage';
 import { AccountNumberContext } from '@shared/hooks/AccountNumberContext';
 import { useTransferService } from '@shared/hooks/useTransferService';
 import { getAssetInfo } from '@shared/models/asset-info';
+import { canResumeTransfer } from '@shared/services/transfer-capabilities';
 import { EXECUTION_CLAIM, EXECUTION_SPARK_EXIT, getStatusLabel, isActiveStatus, isTerminalStatus, TransferExecution } from '@shared/types/transfer';
 
 const POLL_INTERVAL = 10_000;
@@ -34,6 +37,24 @@ export default function TransferDetails() {
   const router = useRouter();
   const { accountNumber } = useContext(AccountNumberContext);
   const transferService = useTransferService(LayerzStorage);
+  const transferFlow = useTransferFlow();
+  const provider = transferService.getService(execution.serviceName);
+  const [resumeError, setResumeError] = useState('');
+
+  const resumeTransfer = async () => {
+    try {
+      if (execution.accountNumber !== accountNumber) throw new Error('Select the pocket that owns this transfer');
+      if (!canResumeTransfer(provider, execution)) throw new Error('This transfer cannot be resumed. Check its status.');
+      const quote = await provider.preparedQuote(execution);
+      transferFlow.setSendAsset(execution.sendAsset);
+      transferFlow.setReceiveAsset(execution.receiveAsset);
+      transferFlow.setQuote(quote);
+      transferFlow.setPreparedExecution(execution);
+      router.push('/modals/transfer-confirm');
+    } catch (e) {
+      setResumeError(e instanceof Error ? e.message : 'Could not open transfer');
+    }
+  };
   const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const [isTimelineExpanded, setIsTimelineExpanded] = useState(false);
@@ -100,9 +121,14 @@ export default function TransferDetails() {
       }
     };
 
+    void poll();
     pollTimer.current = setInterval(poll, POLL_INTERVAL);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void poll();
+    });
     return () => {
       if (pollTimer.current) clearInterval(pollTimer.current);
+      subscription.remove();
     };
   }, [execution.status, execution.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -167,6 +193,7 @@ export default function TransferDetails() {
     }
 
     rows.push({ label: 'Status', value: getStatusLabel(execution.status, execution) });
+    if (execution.failureReason) rows.push({ label: 'Reason', value: execution.failureReason });
 
     if (execution.providerId) {
       rows.push({ label: 'Transfer ID', value: execution.providerId, copyable: true });
@@ -181,7 +208,10 @@ export default function TransferDetails() {
 
     if (execution.depositTxid) {
       rows.push({ label: 'Deposit Txid', value: execution.depositTxid, copyable: true });
+    } else if (execution.signedTransaction) {
+      rows.push({ label: 'Saved deposit Txid', value: execution.signedTransaction.transactionHash, copyable: true });
     }
+    execution.transactionHashes?.filter((hash) => hash !== execution.depositTxid).forEach((hash) => rows.push({ label: 'Provider Txid', value: hash, copyable: true }));
     if (execution.type === EXECUTION_CLAIM && execution.claimTxid) {
       rows.push({ label: 'Claim Txid', value: execution.claimTxid, copyable: true });
     }
@@ -195,6 +225,8 @@ export default function TransferDetails() {
   return (
     <DetachedSheet variant={sendAssetInfo.network} onClose={handleSheetClose}>
       <SafeAreaView style={styles.safeArea} edges={Platform.OS === 'ios' ? ['top', 'left', 'right', 'bottom'] : ['left', 'right']}>
+        {canResumeTransfer(provider, execution) ? <Button title="Review saved transfer" onPress={() => void resumeTransfer()} testID="ResumeTransfer" /> : null}
+        {resumeError ? <ThemedText accessibilityRole="alert">{resumeError}</ThemedText> : null}
         <View style={styles.container}>
           {/* Header */}
           <View style={styles.topHeader}>

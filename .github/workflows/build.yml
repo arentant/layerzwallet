@@ -6,6 +6,10 @@ on:
     branches:
       - master
 
+env:
+  EXPO_PUBLIC_LAYERSWAP_API_KEY: ${{ secrets.EXPO_PUBLIC_LAYERSWAP_API_KEY }}
+  EXPO_PUBLIC_LAYERSWAP_ENABLED: ${{ vars.EXPO_PUBLIC_LAYERSWAP_ENABLED || 'false' }}
+
 jobs:
   ext-build:
     env:
