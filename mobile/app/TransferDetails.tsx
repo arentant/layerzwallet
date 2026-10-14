@@ -255,6 +255,7 @@ export default function TransferDetails() {
           <Pressable style={styles.timelineContainer} onPress={toggleTimeline} activeOpacity={0.9}>
             <View style={styles.timelineInnerContainer}>
               <Timeline
+                style={styles.timeline}
                 data={timelineData}
                 circleSize={20}
                 circleColor="#FFFFFF"
@@ -267,7 +268,7 @@ export default function TransferDetails() {
                 titleStyle={styles.timelineTitle}
                 descriptionStyle={styles.timelineDescription}
                 listViewStyle={styles.timelineListView}
-                isUsingFlatlist={true}
+                isUsingFlatlist={false}
                 eventContainerStyle={styles.timelineEventContainer}
                 rowContainerStyle={styles.timelineRowContainer}
                 iconStyle={styles.timelineIconStyle}
@@ -352,7 +353,6 @@ export default function TransferDetails() {
 
 const styles = StyleSheet.create({
   safeArea: {
-    flex: 1,
     backgroundColor: 'transparent',
   },
   container: {
@@ -430,6 +430,10 @@ const styles = StyleSheet.create({
   timelineInnerContainer: {
     minHeight: 104,
   },
+  // The timeline library's root and rows are flex:1. In an unsized sheet that basis is 0, and the card's overflow:hidden clips the steps.
+  timeline: {
+    flex: 0,
+  },
   timelineTime: {
     textAlign: 'right',
     color: 'rgba(255, 255, 255, 0.6)',
@@ -459,6 +463,7 @@ const styles = StyleSheet.create({
     padding: 0,
   },
   timelineRowContainer: {
+    flex: 0,
     alignItems: 'flex-start',
     margin: 0,
     padding: 0,
@@ -472,7 +477,6 @@ const styles = StyleSheet.create({
     padding: 0,
   },
   timelineDetailContainer: {
-    flex: 1,
     marginHorizontal: 0,
     marginTop: -12,
     marginBottom: 6,
