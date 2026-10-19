@@ -8,7 +8,8 @@ import './AddressBubble.css';
 export const AddressBubble: React.FC<{
   address: string;
   showCopyButton: boolean;
-}> = ({ address, showCopyButton }) => {
+  compact?: boolean;
+}> = ({ address, showCopyButton, compact }) => {
   const [copied, setCopied] = useState(false);
 
   const formatAddress = (addr: string) => {
@@ -42,8 +43,8 @@ export const AddressBubble: React.FC<{
   };
 
   return (
-    <div className="wallet-address-row" style={{ position: 'relative' }}>
-      <div className="wallet-address-bubble">{formatAddress(address)}</div>
+    <div className={`wallet-address-row${compact ? ' wallet-address-row--compact' : ''}`} style={{ position: 'relative' }}>
+      <div className="wallet-address-bubble">{compact ? address : formatAddress(address)}</div>
       {showCopyButton ? (
         <WalletToolButton onClick={handleCopyToClipboard} data-testid="copy-to-clipboard">
           <ClipboardCopy size={16} strokeWidth={2} />

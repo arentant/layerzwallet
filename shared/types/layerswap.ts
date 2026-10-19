@@ -1,5 +1,5 @@
 import type { AssetId } from './asset';
-import type { LayerswapDepositAction, LayerswapNetwork, LayerswapQuote, LayerswapRoute, LayerswapToken } from '../services/layerswap-api';
+import type { LayerswapDetailedQuoteTier, LayerswapDepositAction, LayerswapNetwork, LayerswapQuote, LayerswapRoute, LayerswapToken } from '../services/layerswap-api';
 import type { DepositAddressExecution, TransferStatus } from './transfer';
 
 /** Provider-specific funding instructions stay outside the common transfer model. */
@@ -24,6 +24,9 @@ export interface LayerswapDepositQuote {
 }
 
 export interface LayerswapDepositSession {
+  /** Missing on legacy records means fixed amount. */
+  amountMode?: 'fixed' | 'variable';
+  tiers?: LayerswapDetailedQuoteTier[];
   id: string;
   accountNumber: number;
   destinationAsset: AssetId;

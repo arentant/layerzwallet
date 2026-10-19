@@ -555,7 +555,7 @@ export const ToggleSwitch: React.FC<React.InputHTMLAttributes<HTMLInputElement>>
   </label>
 );
 
-export const AddressBubble: React.FC<{ address: string; showCopyButton: boolean }> = ({ address, showCopyButton }) => {
+export const AddressBubble: React.FC<{ address: string; showCopyButton: boolean; compact?: boolean }> = ({ address, showCopyButton, compact }) => {
   const [copied, setCopied] = useState(false);
 
   const formatAddress = (address: string) => {
@@ -593,27 +593,28 @@ export const AddressBubble: React.FC<{ address: string; showCopyButton: boolean 
     <div
       style={{
         display: 'flex',
+        flexDirection: compact ? 'column' : 'row',
+        gap: compact ? 12 : 0,
+        ...(compact ? { width: '100%', position: 'relative' as const } : {}),
         alignItems: 'center',
         justifyContent: 'center',
-        marginTop: '20px',
-        marginBottom: '20px',
+        marginTop: compact ? '16px' : '20px',
+        marginBottom: compact ? '0' : '20px',
       }}
     >
-      <Bubble>
-        <div
-          style={{
-            wordBreak: 'break-word',
-            textAlign: 'left',
-            padding: '10px',
-            width: '100%',
-            boxSizing: 'border-box',
-          }}
-        >
-          {formatAddress(address)}
-        </div>
-      </Bubble>
+      {compact ? (
+        <div style={{ width: '100%', padding: '0 4px', overflowWrap: 'anywhere', textAlign: 'center', fontSize: 13, lineHeight: '20px', color: 'rgba(255,255,255,0.9)' }}>{address}</div>
+      ) : (
+        <Bubble>
+          <div style={{ wordBreak: 'break-word', textAlign: 'left', padding: '10px', width: '100%', boxSizing: 'border-box' }}>{formatAddress(address)}</div>
+        </Bubble>
+      )}
       {showCopyButton ? (
-        <Button onClick={handleCopyToClipboard} data-testid="copy-to-clipboard" style={{ marginLeft: '10px' }}>
+        <Button
+          onClick={handleCopyToClipboard}
+          data-testid="copy-to-clipboard"
+          style={{ marginLeft: compact ? 0 : '10px', ...(compact ? { width: '100%', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)', fontSize: 14 } : {}) }}
+        >
           <ClipboardCopy /> Copy
         </Button>
       ) : null}

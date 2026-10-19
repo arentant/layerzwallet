@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Image, StyleSheet, View } from 'react-native';
 
 import { getAssetInfo } from '@shared/models/asset-info';
 import { AssetId } from '@shared/types/asset';
@@ -8,20 +8,22 @@ import { ThemedText } from '../ThemedText';
 import TransferAssetIcon from './TransferAssetIcon';
 
 interface AssetListItemProps {
-  asset: AssetId;
+  asset?: AssetId;
+  display?: { name: string; networkDisplayName: string; logo?: string };
   onPress: () => void;
   isFirst: boolean;
   isLast: boolean;
   testID?: string;
 }
 
-export default function AssetListItem({ asset, onPress, isFirst, isLast, testID }: AssetListItemProps) {
-  const assetInfo = getAssetInfo(asset);
+export default function AssetListItem({ asset, display, onPress, isFirst, isLast, testID }: AssetListItemProps) {
+  const assetInfo = display || (asset ? getAssetInfo(asset) : undefined);
+  if (!assetInfo) return null;
 
   return (
     <Pressable style={[styles.item, isFirst && styles.firstItem, isLast && styles.lastItem]} onPress={onPress} activeOpacity={0.7} testID={testID}>
       <View style={styles.iconWrapper}>
-        <TransferAssetIcon asset={asset} size={38} />
+        {asset ? <TransferAssetIcon asset={asset} size={38} /> : display?.logo ? <Image source={{ uri: display.logo }} style={styles.externalIcon} /> : <View style={styles.externalIcon} />}
       </View>
       <View style={styles.textContainer}>
         <ThemedText style={styles.name}>{assetInfo.name}</ThemedText>
@@ -46,6 +48,12 @@ const styles = StyleSheet.create({
   lastItem: {
     borderBottomLeftRadius: 16,
     borderBottomRightRadius: 16,
+  },
+  externalIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    overflow: 'hidden',
   },
   iconWrapper: {
     marginRight: 16,

@@ -2,9 +2,6 @@ import { Lock } from 'lucide-react';
 import React, { useContext, useMemo } from 'react';
 import { useNavigate } from 'react-router';
 
-import type { ReceiveTokenProps } from '../../pages/Receive';
-import { ActionPopupAction } from '../ActionPopupAction';
-import { ActionPopupButton } from '../ActionPopupButton';
 import { WalletToolButton } from '../home/WalletToolButton';
 import { AccountNumberContext } from '@shared/hooks/AccountNumberContext';
 import { NetworkContext } from '@shared/hooks/NetworkContext';
@@ -13,18 +10,7 @@ import { useAvailableNetworks } from '@shared/hooks/useAvailableNetworks';
 import { useExchangeRate } from '@shared/hooks/useExchangeRate';
 import { getDecimalsByNetwork, getIsEVM, getTickerByNetwork } from '@shared/models/network-getters';
 import { formatBalance, formatFiatBalance } from '@shared/modules/string-utils';
-import {
-  NETWORK_ARK,
-  NETWORK_ARK_MUTINYNET,
-  NETWORK_BITCOIN,
-  NETWORK_LIGHTNING,
-  NETWORK_LIQUID,
-  NETWORK_LIQUID_TESTNET,
-  NETWORK_ROOTSTOCK,
-  NETWORK_SPARK,
-  NETWORK_STACKS,
-  NETWORK_USDT,
-} from '@shared/types/networks';
+import { NETWORK_ARK, NETWORK_ARK_MUTINYNET, NETWORK_BITCOIN, NETWORK_LIQUID, NETWORK_LIQUID_TESTNET, NETWORK_SPARK, NETWORK_STACKS } from '@shared/types/networks';
 
 import './McpAgentDashboard.css';
 
@@ -71,43 +57,8 @@ export const McpAgentDashboard: React.FC = () => {
     }
   };
 
-  const handleReceiveOnLightningAddress = () => {
-    navigate('/receive-on-lightning-address');
-  };
-
-  const handleReceiveTokenViaRootstock = () => {
-    const params: ReceiveTokenProps = { network: NETWORK_ROOTSTOCK };
-    navigate(`/receive?network=${params.network}`);
-  };
-
-  const handleReceiveTokenViaLiquid = () => {
-    const params: ReceiveTokenProps = { network: NETWORK_LIQUID };
-    navigate(`/receive?network=${params.network}`);
-  };
-
-  const handleReceiveTokenViaSpark = () => {
-    const params: ReceiveTokenProps = { network: NETWORK_SPARK };
-    navigate(`/receive?network=${params.network}`);
-  };
-
-  const usdtReceiveActions = [
-    {
-      children: <ActionPopupAction network={NETWORK_ROOTSTOCK} text="Receive via Rootstock" />,
-      onClick: handleReceiveTokenViaRootstock,
-    },
-    {
-      children: <ActionPopupAction network={NETWORK_LIQUID} text="Receive via Liquid" />,
-      onClick: handleReceiveTokenViaLiquid,
-    },
-    {
-      children: <ActionPopupAction network={NETWORK_SPARK} text="Receive via Spark" />,
-      onClick: handleReceiveTokenViaSpark,
-    },
-    { children: <ActionPopupAction text="Cancel" />, onClick: noop },
-  ];
-
   const addFundsButton = (
-    <WalletToolButton onClick={network === NETWORK_LIGHTNING ? handleReceiveOnLightningAddress : handleAddFunds} aria-label="Add funds">
+    <WalletToolButton onClick={handleAddFunds} aria-label="Add funds">
       Add funds
     </WalletToolButton>
   );
@@ -118,13 +69,7 @@ export const McpAgentDashboard: React.FC = () => {
         <div className="mcp-dashboard-tools-card">
           <p className="mcp-dashboard-card-title">Tools</p>
           <div className="mcp-dashboard-tool-buttons">
-            {network === NETWORK_USDT ? (
-              <ActionPopupButton actions={usdtReceiveActions} title="Layer to receive">
-                {addFundsButton}
-              </ActionPopupButton>
-            ) : (
-              addFundsButton
-            )}
+            {addFundsButton}
             {isSendSupported ? (
               <WalletToolButton onClick={handlePay} aria-label="Pay">
                 Pay

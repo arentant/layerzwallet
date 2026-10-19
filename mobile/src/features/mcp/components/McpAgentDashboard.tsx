@@ -3,7 +3,6 @@ import { useRouter } from 'expo-router';
 import React, { useContext, useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { ReceiveTokenProps } from '@/app/Receive';
 import { SendParams } from '@/app/send';
 import { SendTokenEvmProps } from '@/app/SendTokenEvm';
 import { ActionPopupButton } from '@/components/ActionPopupButton';
@@ -47,10 +46,6 @@ export function McpAgentDashboard() {
     router.push('/Receive');
   };
 
-  const handleReceiveOnLightningAddress = () => {
-    router.push('/ReceiveOnLightningAddress');
-  };
-
   const handlePay = () => {
     switch (network) {
       case NETWORK_LIGHTNING:
@@ -89,30 +84,8 @@ export function McpAgentDashboard() {
     { children: <Action text="Cancel" />, onClick: noop },
   ];
 
-  const handleReceiveTokenViaRootstock = () => {
-    const params: ReceiveTokenProps = { network: NETWORK_ROOTSTOCK };
-    router.push({ pathname: '/Receive', params });
-  };
-
-  const handleReceiveTokenViaLiquid = () => {
-    const params: ReceiveTokenProps = { network: NETWORK_LIQUID };
-    router.push({ pathname: '/Receive', params });
-  };
-
-  const handleReceiveTokenViaSpark = () => {
-    const params: ReceiveTokenProps = { network: NETWORK_SPARK };
-    router.push({ pathname: '/Receive', params });
-  };
-
-  const usdtReceiveActions = [
-    { children: <Action network={NETWORK_ROOTSTOCK} text="Receive via Rootstock" />, onClick: handleReceiveTokenViaRootstock },
-    { children: <Action network={NETWORK_LIQUID} text="Receive via Liquid" />, onClick: handleReceiveTokenViaLiquid },
-    { children: <Action network={NETWORK_SPARK} text="Receive via Spark" />, onClick: handleReceiveTokenViaSpark },
-    { children: <Action text="Cancel" />, onClick: noop },
-  ];
-
   const addFundsButton = (
-    <Pressable style={styles.toolButton} onPress={network === NETWORK_LIGHTNING ? handleReceiveOnLightningAddress : handleAddFunds} accessibilityRole="button" accessibilityLabel="Add funds">
+    <Pressable style={styles.toolButton} onPress={handleAddFunds} accessibilityRole="button" accessibilityLabel="Add funds">
       <ThemedText style={styles.toolButtonText}>Add funds</ThemedText>
     </Pressable>
   );
@@ -130,13 +103,7 @@ export function McpAgentDashboard() {
         <View style={styles.toolsCard}>
           <ThemedText style={styles.cardTitle}>Tools</ThemedText>
           <View style={styles.toolButtonsWrap}>
-            {network === NETWORK_USDT ? (
-              <ActionPopupButton actions={usdtReceiveActions} title="Layer to receive">
-                {addFundsButton}
-              </ActionPopupButton>
-            ) : (
-              addFundsButton
-            )}
+            {addFundsButton}
             {network === NETWORK_USDT ? (
               <ActionPopupButton actions={usdtSendActions} title="Choose network to send">
                 {payButton}

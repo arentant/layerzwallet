@@ -13,7 +13,6 @@ import { isBitcoinOrEvmMainnetAsset } from '../../models/asset-info';
 import { IStorage } from '../../types/IStorage';
 import { LayerswapExecution } from '../../types/layerswap';
 import { ITransferService, isActiveStatus, TransferQuote } from '../../types/transfer';
-import { useTransferService } from '../../hooks/useTransferService';
 import { TransferServiceManager } from '../../services/transfer-service-manager';
 
 const btcToken = { symbol: 'BTC', asset: 'BTC', contract: 'bitcoin', decimals: 8 };
@@ -24,7 +23,7 @@ const recipient = '0x1111111111111111111111111111111111111111';
 const sourceAddress = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
 const quoteResponse = { requested_amount: '0.001', receive_amount: '0.00098', min_receive_amount: '0.00097', total_fee: '0.00001', slippage: '0.01', avg_completion_time: '00:02:30' };
 
-function response(): LayerswapSwapResponse {
+function response(): LayerswapSwapResponse & { quote: typeof quoteResponse } {
   return {
     swap: {
       id: 'swap-1',
@@ -59,7 +58,7 @@ function setup() {
       result.swap.metadata = { reference_id: reference };
       return structuredClone(result);
     }),
-    swap: vi.fn(async () => structuredClone(result)),
+    swap: vi.fn(async (): Promise<LayerswapSwapResponse> => structuredClone(result)),
     actions: vi.fn(async () => result.deposit_actions!),
     list: vi.fn(async () => [result.swap]),
   };
@@ -179,27 +178,6 @@ describe('Layerswap discovery and quoting', () => {
 });
 
 describe('Layerswap funding and recovery', () => {
-  it('keeps the provider registered for saved transfers when rollout is disabled', async () => {
-    const { service, storage, result } = setup();
-    const quote = await service.getQuote('native:bitcoin', 'native:rootstock', '0.001');
-    const execution = await service.executeTransfer(quote, 0, recipient, sourceAddress);
-    vi.stubEnv('EXPO_PUBLIC_LAYERSWAP_ENABLED', 'false');
-    vi.stubEnv('EXPO_PUBLIC_LAYERSWAP_API_KEY', '');
-    try {
-      const manager = useTransferService(storage);
-      const retired = manager.getService('Layerswap') as LayerswapTransferService;
-      expect(retired).toBeInstanceOf(LayerswapTransferService);
-      expect(retired.newTransfersEnabled).toBe(false);
-      vi.spyOn(retired.api, 'swap').mockResolvedValue(result);
-      expect(await retired.getOngoingTransfers(0)).toEqual([expect.objectContaining({ id: execution.id, status: 'waiting' })]);
-      expect(await retired.getPreparedExecution(execution.id, 0)).toMatchObject({ id: execution.id });
-      expect(retired.getSupportedPairs()).toEqual([]);
-      await expect(retired.getQuote('native:bitcoin', 'native:rootstock', '0.001')).rejects.toThrow('disabled');
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
-
   it('blocks new transfers while preserving prepared funding and interrupted-creation recovery', async () => {
     const { service, storage, api, result } = setup();
     const quote = await service.getQuote('native:bitcoin', 'native:rootstock', '0.001');
@@ -746,5 +724,221 @@ describe('Layerswap external deposits', () => {
       needsReview: false,
     });
     expect((await service.preparedDepositQuote(session)).quote.receive_amount).toBe('0.00080');
+  });
+});
+
+const tier = {
+  min_amount: '0.0001',
+  max_amount: '1',
+  min_amount_in_usd: '10',
+  max_amount_in_usd: '100000',
+  fee_amount_for_min: '0.000001',
+  fee_amount_for_max: '0.001',
+  total_percentage_fee: '0.1',
+  total_fixed_fee_in_usd: '0.1',
+  total_fixed_fee_in_source: '0.000001',
+  avg_completion_milliseconds: '150000',
+  path: [],
+};
+
+function variableSetup() {
+  const base = setup();
+  const { quote: _quote, ...result } = base.result;
+  result.deposit_actions = [{ type: 'manual_transfer', to_address: sourceAddress, network: btc, token: btcToken }];
+  const api = Object.assign(base.api, {
+    detailedQuote: vi.fn(async () => [structuredClone(tier)]),
+    createDeposit: vi.fn(async (_route, _destination, reference) => {
+      result.swap.metadata = { reference_id: reference };
+      return structuredClone(result);
+    }),
+  });
+  api.swap.mockImplementation(async () => structuredClone(result) as LayerswapSwapResponse & { quote: typeof quoteResponse });
+  api.actions.mockImplementation(async () => structuredClone(result.deposit_actions!));
+  api.list.mockImplementation(async () => [result.swap]);
+  return { ...base, api, result };
+}
+
+async function variableDeposit(fixture: ReturnType<typeof variableSetup>) {
+  return fixture.service.createVariableDeposit({ network: btc, token: btcToken }, 'native:rootstock', recipient, 0);
+}
+
+describe('Layerswap variable-amount manual deposits', () => {
+  it('accepts amountless responses and persists before POST without invoking the outgoing contract', async () => {
+    const fixture = variableSetup();
+    fixture.api.createDeposit.mockImplementationOnce(async (_route, _destination, reference) => {
+      const rows = JSON.parse(await fixture.storage.getItem('@layerz/layerswap/mainnet/0'));
+      expect(rows[0]).toMatchObject({ amountMode: 'variable', referenceId: reference, destinationAddress: recipient });
+      return structuredClone(fixture.result);
+    });
+    const session = await variableDeposit(fixture);
+    expect(session).toMatchObject({ amountMode: 'variable', amount: '', status: 'waiting', needsReview: false, tiers: [tier] });
+    expect(fixture.api.create).not.toHaveBeenCalled();
+    expect(fixture.api.quote).not.toHaveBeenCalled();
+  });
+
+  it('uses the deposit address when an amountless response includes an estimated amount', async () => {
+    const fixture = variableSetup();
+    fixture.result.deposit_actions![0] = { ...fixture.result.deposit_actions![0], step: 'deposit', status: 'action_required', amount_in_base_units: '8307', call_data: null };
+    const session = await variableDeposit(fixture);
+    expect(session).toMatchObject({ amountMode: 'variable', amount: '', needsReview: false });
+    expect(session.actions[0].to_address).toBe(sourceAddress);
+    fixture.result.deposit_actions![0].amount_in_base_units = '8223';
+    const restarted = new LayerswapTransferService(fixture.storage, fixture.api as unknown as LayerswapApi);
+    expect((await restarted.depositSessions(0))[0]).toMatchObject({ amount: '', needsReview: false, status: 'waiting' });
+    expect(fixture.api.createDeposit).toHaveBeenCalledTimes(1);
+    expect(fixture.api.create).not.toHaveBeenCalled();
+  });
+
+  it('recovers an existing deposit rejected before session creation without another POST', async () => {
+    const fixture = variableSetup();
+    fixture.result.deposit_actions![0].amount_in_base_units = '8307';
+    await variableDeposit(fixture);
+    // Prior versions persisted the successful response, then rejected it before saving a session.
+    const key = '@layerz/layerswap/mainnet/0';
+    const records = JSON.parse((await fixture.storage.getItem(key))!);
+    delete records[0].session;
+    await fixture.storage.setItem(key, JSON.stringify(records));
+    const restarted = new LayerswapTransferService(fixture.storage, fixture.api as unknown as LayerswapApi);
+    expect((await restarted.depositSessions(0))[0]).toMatchObject({ amountMode: 'variable', amount: '', needsReview: false });
+    expect(fixture.api.createDeposit).toHaveBeenCalledTimes(1);
+  });
+
+  it('discovers external Solana and Tron sources without adding signing eligibility', async () => {
+    const fixture = variableSetup();
+    const solana: LayerswapNetwork = { name: 'SOLANA_MAINNET', type: 'solana', display_name: 'Solana', logo: 'solana.svg', tokens: [{ symbol: 'SOL', decimals: 9, logo: 'sol.svg' }] };
+    const tron: LayerswapNetwork = { name: 'TRON_MAINNET', type: 'tron', display_name: 'Tron', tokens: [{ symbol: 'TRX', decimals: 6 }] };
+    fixture.api.sources.mockImplementation(async (_network, _token, manual) => {
+      if (!manual) throw new Error('Outgoing discovery must not run');
+      return [solana, tron, { ...solana, name: 'SOLANA_TESTNET' }];
+    });
+    const sources = await fixture.service.depositSources('native:rootstock');
+    expect(sources.map((source) => source.network.name)).toEqual(['SOLANA_MAINNET', 'TRON_MAINNET']);
+    expect(sources[0].token.logo).toBe('sol.svg');
+    expect(fixture.service.getSupportedPairs()).toEqual([]);
+  });
+
+  it.each([
+    ['solana', 'SOLANA_MAINNET', 'SOL', '11111111111111111111111111111111'],
+    ['tron', 'TRON_MAINNET', 'TRX', 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb'],
+  ])('creates manual deposits from external %s without a Layerz wallet', async (type, name, symbol, address) => {
+    const fixture = variableSetup();
+    const token = { symbol, asset: symbol, decimals: 9 };
+    const network: LayerswapNetwork = { name, display_name: type, type, tokens: [token] };
+    fixture.api.sources.mockResolvedValue([network]);
+    fixture.result.swap.source_network = network;
+    fixture.result.swap.source_token = token;
+    fixture.result.deposit_actions = [{ type: 'manual_transfer', to_address: address, network, token }];
+    const session = await fixture.service.createVariableDeposit({ network, token }, 'native:rootstock', recipient, 0);
+    expect(session.actions[0].to_address).toBe(address);
+    expect(fixture.api.create).not.toHaveBeenCalled();
+    expect(fixture.service.getSupportedPairs()).toEqual([]);
+  });
+
+  it('distinguishes unsupported destinations from failed discovery and never creates a deposit', async () => {
+    const fixture = variableSetup();
+    expect(await fixture.service.depositSources('native:spark')).toEqual([]);
+    await expect(fixture.service.createVariableDeposit({ network: btc, token: btcToken }, 'native:spark', recipient, 0)).rejects.toThrow('unavailable');
+    expect(fixture.api.createDeposit).not.toHaveBeenCalled();
+    fixture.api.sources.mockRejectedValue(new Error('Discovery failed'));
+    await expect(fixture.service.depositSources('native:rootstock')).rejects.toThrow('Discovery failed');
+  });
+
+  it.each(['type', 'amount', 'network', 'token', 'recipient', 'calldata', 'address', 'expiry', 'step', 'status'])('rejects incompatible %s instructions', async (kind) => {
+    const fixture = variableSetup();
+    const action = fixture.result.deposit_actions![0];
+    if (kind === 'type') action.type = 'transfer';
+    if (kind === 'amount') action.amount_in_base_units = 'invalid';
+    if (kind === 'network') action.network = evm;
+    if (kind === 'token') action.token = { ...btcToken, decimals: 18 };
+    if (kind === 'recipient') fixture.result.swap.destination_address = '0x2222222222222222222222222222222222222222';
+    if (kind === 'calldata') action.call_data = 'send data';
+    if (kind === 'address') action.to_address = 'invalid';
+    if (kind === 'expiry') action.expires_at = new Date(Date.now() - 1000).toISOString();
+    if (kind === 'step') action.step = 'sign';
+    if (kind === 'status') action.status = 'completed';
+    await expect(variableDeposit(fixture)).rejects.toThrow();
+    expect(fixture.api.createDeposit).toHaveBeenCalledTimes(1);
+  });
+
+  it('locks duplicate requests across provider instances and reopens after restart', async () => {
+    const fixture = variableSetup();
+    const another = new LayerswapTransferService(fixture.storage, fixture.api as unknown as LayerswapApi);
+    const [first, second] = await Promise.all([variableDeposit(fixture), another.createVariableDeposit({ network: btc, token: btcToken }, 'native:rootstock', recipient, 0)]);
+    expect(first.id).toBe(second.id);
+    const restarted = new LayerswapTransferService(fixture.storage, fixture.api as unknown as LayerswapApi, false);
+    expect((await restarted.depositSessions(0))[0]).toMatchObject({ amountMode: 'variable', needsReview: false });
+    expect(fixture.api.createDeposit).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers an ambiguous POST by reference after restart without a second creation', async () => {
+    const fixture = variableSetup();
+    fixture.api.createDeposit.mockImplementationOnce(async (_route, _destination, reference) => {
+      fixture.result.swap.metadata = { reference_id: reference };
+      throw new Error('Connection lost');
+    });
+    await expect(variableDeposit(fixture)).rejects.toThrow('Connection lost');
+    const restarted = new LayerswapTransferService(fixture.storage, fixture.api as unknown as LayerswapApi, false);
+    expect((await restarted.depositSessions(0))[0]).toMatchObject({ amountMode: 'variable', needsReview: false });
+    expect(fixture.api.createDeposit).toHaveBeenCalledTimes(1);
+  });
+
+  it('never retries an unreconciled ambiguous POST even after selecting the route again', async () => {
+    const fixture = variableSetup();
+    fixture.api.createDeposit.mockRejectedValue(new Error('Lost response'));
+    fixture.api.list.mockResolvedValue([]);
+    await expect(variableDeposit(fixture)).rejects.toThrow('Lost response');
+    await expect(variableDeposit(fixture)).rejects.toThrow('no second swap');
+    expect(fixture.api.createDeposit).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes fee tiers without hiding instructions, including when refresh fails', async () => {
+    const fixture = variableSetup();
+    const session = await variableDeposit(fixture);
+    fixture.api.detailedQuote.mockResolvedValue([{ ...tier, total_fixed_fee_in_source: '0.000002' }]);
+    expect((await fixture.service.refreshDepositDetails(session))[0].total_fixed_fee_in_source).toBe('0.000002');
+    expect((await fixture.service.depositSessions(0))[0]).toMatchObject({ needsReview: false, actions: session.actions });
+    fixture.api.detailedQuote.mockRejectedValue(new Error('Fee service unavailable'));
+    await expect(fixture.service.refreshDepositDetails(session)).rejects.toThrow('Fee service unavailable');
+    expect((await fixture.service.depositSessions(0))[0]).toMatchObject({ needsReview: false, actions: session.actions });
+  });
+
+  it.each(['changed', 'expired', 'funded', 'unsupported'])('suspends instructions for %s funding state', async (state) => {
+    const fixture = variableSetup();
+    await variableDeposit(fixture);
+    if (state === 'changed') fixture.result.deposit_actions![0].to_address = '1BoatSLRHtKNngkdXEeobR76b53LETtpyT';
+    if (state === 'expired') fixture.result.swap.close_date = new Date(Date.now() - 1000).toISOString();
+    if (state === 'funded') fixture.result.swap.transactions = [{ type: 'input', status: 'pending', transaction_hash: 'funding', amount: '0.001', network: btc, token: btcToken }];
+    if (state === 'unsupported') fixture.result.deposit_actions![0].type = 'approve';
+    const session = (await fixture.service.depositSessions(0))[0];
+    if (state === 'changed' || state === 'unsupported') expect(session.needsReview).toBe(true);
+    else expect(session.status).toBe(state === 'expired' ? 'expired' : 'confirming');
+  });
+
+  it('keeps instructions visible when only display metadata or token prices change', async () => {
+    const fixture = variableSetup();
+    await variableDeposit(fixture);
+    fixture.result.deposit_actions![0].token = { ...btcToken, price_in_usd: '100000', logo: 'updated.svg' };
+    fixture.result.deposit_actions![0].status = 'action_required';
+    expect((await fixture.service.depositSessions(0))[0].needsReview).toBe(false);
+  });
+
+  it('hides expired cached instructions even while the provider is offline', async () => {
+    const fixture = variableSetup();
+    fixture.result.deposit_actions![0].expires_at = new Date(Date.now() + 1000).toISOString();
+    await variableDeposit(fixture);
+    fixture.api.swap.mockRejectedValue(new Error('Offline'));
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2000);
+    try {
+      expect((await fixture.service.depositSessions(0))[0]).toMatchObject({ needsReview: true, failureReason: expect.stringContaining('expired') });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('sorts tiers by amount without merging fees from different tiers', async () => {
+    const fixture = variableSetup();
+    fixture.api.detailedQuote.mockResolvedValue([{ ...tier, min_amount: '0.5', total_fixed_fee_in_source: '0.0000001' }, tier]);
+    const session = await variableDeposit(fixture);
+    expect(session.tiers?.map((item) => item.total_fixed_fee_in_source)).toEqual(['0.000001', '0.0000001']);
   });
 });

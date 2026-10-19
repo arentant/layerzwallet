@@ -58,6 +58,42 @@ describe('Layerswap API transport', () => {
     }
   });
 
+  it('creates an amountless deposit with only the selected route, recipient and recovery reference', async () => {
+    const fetcher = vi.fn(async () => new Response('{"data":{"swap":{"id":"amountless"}}}'));
+    const api = new LayerswapApi('test-key', fetcher as typeof fetch);
+    await api.createDeposit({ ...route, source_address: 'must-not-leak' }, 'recipient', 'reference');
+    const [, options] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
+    const body = JSON.parse(options.body as string);
+    expect(body).toMatchObject({
+      source_network: route.source_network,
+      source_token: route.source_token,
+      destination_network: route.destination_network,
+      destination_token: route.destination_token,
+      destination_address: 'recipient',
+      reference_id: 'reference',
+      use_deposit_address: true,
+    });
+    for (const key of ['amount', 'source_address', 'refund_address']) expect(body).not.toHaveProperty(key);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves detailed-quote decimal precision, millisecond time and path ordering', async () => {
+    const fetcher = vi.fn(
+      async () =>
+        new Response(
+          '{"data":[{"min_amount":0.000000000000000001,"max_amount":9007199254740993,"avg_completion_milliseconds":150000,"total_percentage_fee":0.125,"path":[{"provider_name":"first","order":2},{"provider_name":"second","order":1}]}]}'
+        )
+    );
+    const api = new LayerswapApi('test-key', fetcher as typeof fetch);
+    const tiers = await api.detailedQuote({ ...route, use_deposit_address: true });
+    expect(tiers[0]).toMatchObject({ min_amount: '0.000000000000000001', max_amount: '9007199254740993', avg_completion_milliseconds: '150000', total_percentage_fee: '0.125' });
+    expect(tiers[0].path.map((step) => step.provider_name)).toEqual(['first', 'second']);
+    const url = new URL((fetcher.mock.calls[0] as unknown as [string])[0]);
+    expect(url.pathname).toBe('/api/v2/detailed_quote');
+    expect(url.searchParams.get('use_deposit_address')).toBe('true');
+    expect(url.searchParams.has('amount')).toBe(false);
+  });
+
   it('unwraps list-swaps rows for creation recovery', async () => {
     const api = new LayerswapApi('test-key', vi.fn(async () => new Response('{"data":[{"swap":{"id":"recovered","metadata":{"reference_id":"ref"}},"quote":{}}]}')) as typeof fetch);
     expect(await api.list('recipient')).toEqual([{ id: 'recovered', metadata: { reference_id: 'ref' } }]);

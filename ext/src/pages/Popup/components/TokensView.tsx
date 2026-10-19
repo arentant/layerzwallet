@@ -90,7 +90,7 @@ const TokenRow: React.FC<{ token: CachedTokenInfo; setShow: (show: boolean) => v
           <SendIcon size={16} />
         </button>
         <button
-          onClick={() => navigate('/receive')}
+          onClick={() => navigate(`/receive?network=${network}&tokenId=${encodeURIComponent(token.id)}&ticker=${encodeURIComponent(token.symbol)}`)}
           title="Receive"
           style={{
             border: 'none',

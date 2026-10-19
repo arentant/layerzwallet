@@ -1,12 +1,14 @@
 import React from 'react';
-import { View, StyleSheet, Pressable, ViewStyle, Platform, Switch } from 'react-native';
+import { View, StyleSheet, Pressable, ViewStyle, Platform, Switch, StyleProp, TextStyle } from 'react-native';
 import { ThemedText } from '@/components/ThemedText';
 import { Colors } from '@shared/constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
 
 interface SettingsRowProps {
   title: string;
+  icon?: React.ReactNode;
   description?: string;
+  descriptionStyle?: StyleProp<TextStyle>;
   onPress?: () => void;
   showBottomDivider?: boolean;
   disabled?: boolean;
@@ -20,7 +22,9 @@ interface SettingsRowProps {
 
 export default function SettingsRow({
   title,
+  icon,
   description,
+  descriptionStyle,
   onPress,
   showBottomDivider = false,
   disabled = false,
@@ -46,16 +50,19 @@ export default function SettingsRow({
       style={({ pressed }: { pressed?: boolean }) => [styles.container, disabled && styles.disabledContainer, Platform.OS === 'ios' && pressed && styles.iosPressed, style]}
       onPress={disabled ? undefined : onPress}
       disabled={disabled}
+      accessibilityRole={onPress && !showSwitch ? 'button' : undefined}
+      accessibilityState={{ disabled }}
       testID={testID}
       android_ripple={rippleConfig}
     >
       <View style={styles.content}>
+        {icon ? <View style={{ marginRight: 14 }}>{icon}</View> : null}
         <View style={styles.textContainer}>
           <ThemedText style={[styles.title, disabled && styles.disabledText]} darkColor={disabled ? Colors.dark.text : Colors.dark.buttonText}>
             {title}
           </ThemedText>
           {description && (
-            <ThemedText style={[styles.description, disabled && styles.disabledText]} darkColor={disabled ? Colors.dark.text : Colors.dark.text}>
+            <ThemedText style={[styles.description, disabled && styles.disabledText, descriptionStyle]} darkColor={disabled ? Colors.dark.text : Colors.dark.text}>
               {description}
             </ThemedText>
           )}

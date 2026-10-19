@@ -1,9 +1,9 @@
+import { Globe2, QrCode, ArrowLeft, X, ChevronRight, Search, Clock3, Check, CircleAlert, RefreshCw, Share2, History } from 'lucide-react';
+import { getNetworkImageUrl } from '../utils/network-assets';
 import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import writeQR from '@paulmillr/qr';
 import { AddressBubble } from '../components/home/AddressBubble';
 import { WalletToolButton } from '../components/home/WalletToolButton';
-import { useLayerswapDepositAvailability } from '@shared/hooks/useLayerswapDeposit';
-import { useTransferService } from '@shared/hooks/useTransferService';
 import { AccountNumberContext } from '@shared/hooks/AccountNumberContext';
 import { BackgroundCaller } from '../modules/background-caller';
 import { NetworkContext } from '@shared/hooks/NetworkContext';
@@ -17,9 +17,9 @@ import { RadialGradientScreen } from '../components/home/RadialGradientScreen';
 import ScreenSendHeader from '../components/navigation/ScreenSendHeader';
 import { ThemedText } from '../components/ThemedText';
 import './Home.css';
-import { NETWORK_ARK, NETWORK_ARK_MUTINYNET, NETWORK_SPARK, NETWORK_STACKS, Networks } from '@shared/types/networks';
+import { NETWORK_ARK, NETWORK_ARK_MUTINYNET, NETWORK_SPARK, NETWORK_STACKS, NETWORK_LIGHTNING, NETWORK_USDT, NETWORK_ROOTSTOCK, NETWORK_LIQUID, Networks } from '@shared/types/networks';
 import { walletCanHaveTokens } from '@shared/class/wallets/interface-can-have-tokens';
-import { toAssetId } from '@shared/models/asset-info';
+import { getAssetInfo, getReceivingTokenAsset, toAssetId } from '@shared/models/asset-info';
 import { DepositForm } from '@shared/components/TransferForm';
 import { transferControls } from './DesignSystem';
 import { LayerzStorage } from '../class/layerz-storage';
@@ -28,17 +28,44 @@ export type ReceiveTokenProps = {
   network: Networks;
 };
 
+const receiveIcons = {
+  external: <Globe2 />,
+  direct: <QrCode />,
+  back: <ArrowLeft />,
+  close: <X />,
+  chevron: <ChevronRight />,
+  search: <Search />,
+  clock: <Clock3 />,
+  check: <Check />,
+  alert: <CircleAlert />,
+  refresh: <RefreshCw />,
+  share: <Share2 />,
+  history: <History />,
+};
+
 const Receive: React.FC = () => {
   const navigate = useNavigate();
+  const depositBack = useRef<(() => void) | undefined>(undefined);
   const [searchParams] = useSearchParams();
   const [address, setAddress] = useState<string>('');
-  const [externalDeposit, setExternalDeposit] = useState(false);
+  const [externalDeposit, setExternalDeposit] = useState(true);
   const { network: networkFromContext } = useContext(NetworkContext);
   const networkParam = searchParams.get('network');
-  const network = (networkParam ?? networkFromContext) as Networks;
+  const explicitAsset = toAssetId(searchParams.get('asset'));
+  const network = explicitAsset ? getAssetInfo(explicitAsset).network : ((networkParam ?? networkFromContext) as Networks);
   const { accountNumber } = useContext(AccountNumberContext);
-  const asset = toAssetId(`native:${network}`);
-  const canReceiveExternal = useLayerswapDepositAvailability(useTransferService(LayerzStorage), asset, accountNumber);
+  const tokenId = searchParams.get('tokenId');
+  const asset = explicitAsset || (tokenId ? getReceivingTokenAsset(network, tokenId) : toAssetId(`native:${network}`));
+  useEffect(() => {
+    setExternalDeposit(searchParams.get('direct') !== '1');
+    setAddress('');
+    setOldBalance('');
+  }, [network, accountNumber, asset, searchParams]);
+  const directReceive = () => {
+    if (network === NETWORK_LIGHTNING) {
+      navigate('/receive-on-lightning-address');
+    } else setExternalDeposit(false);
+  };
   const [imgSrc, setImgSrc] = useState('');
   const [oldBalance, setOldBalance] = useState<StringNumber>('');
   const { balance } = useBalance(network, accountNumber, BackgroundCaller);
@@ -81,10 +108,23 @@ const Receive: React.FC = () => {
   };
 
   useEffect(() => {
-    BackgroundCaller.getAddress(network, accountNumber).then((addressResponse) => {
-      setAddress(addressResponse);
-      setImgSrc(qrGifDataUrl(addressResponse));
-    });
+    if (network === NETWORK_LIGHTNING || network === NETWORK_USDT) return;
+    let active = true;
+    const previousUrl = { current: '' };
+    BackgroundCaller.getAddress(network, accountNumber)
+      .then((addressResponse) => {
+        if (!active) return;
+        setAddress(addressResponse);
+        previousUrl.current = qrGifDataUrl(addressResponse);
+        setImgSrc(previousUrl.current);
+      })
+      .catch(() => {
+        if (active) setAddress('');
+      });
+    return () => {
+      active = false;
+      if (previousUrl.current) URL.revokeObjectURL(previousUrl.current);
+    };
   }, [accountNumber, network]);
 
   // Account-based token polling: cache initial holdings and detect increases
@@ -147,15 +187,15 @@ const Receive: React.FC = () => {
 
   const networkTitle = `Receive on ${network.charAt(0).toUpperCase() + network.slice(1)}`;
 
-  const wrapPage = (content: React.ReactNode, title = networkTitle, onBack = () => navigate('/home')) => (
-    <RadialGradientScreen network={network} className="home-screen">
-      <ScreenSendHeader network={network} title={title} onBackPress={onBack} testID="receive-back-button" />
-      <div className="home-subpage-shell">{content}</div>
+  const wrapPage = (content: React.ReactNode, title = networkTitle, onBack = () => setExternalDeposit(true)) => (
+    <RadialGradientScreen network={network} className="home-screen receive-page">
+      <ScreenSendHeader showBackButton={!externalDeposit} network={network} title={title} onBackPress={onBack} testID="receive-back-button" />
+      <div className="home-subpage-shell receive-subpage">{content}</div>
     </RadialGradientScreen>
   );
 
   // If an account-based token was received, show dedicated success block (separate from native balance success)
-  if (externalDeposit && canReceiveExternal && asset) {
+  if (externalDeposit) {
     return wrapPage(
       <DepositForm
         key={`${asset}:${accountNumber}`}
@@ -163,18 +203,47 @@ const Receive: React.FC = () => {
         background={BackgroundCaller}
         account={accountNumber}
         asset={asset}
+        receivingLabel={tokenId ? `${searchParams.get('ticker') || 'Token'} on ${network}` : undefined}
         controls={transferControls}
+        icons={receiveIcons}
+        destinationIcon={getNetworkImageUrl(network) ? <img src={getNetworkImageUrl(network)!} alt="" /> : undefined}
+        backRef={depositBack}
+        onDirect={directReceive}
+        onClose={() => navigate('/home')}
         renderInstructions={(depositAddress) => (
           <>
-            <div style={{ background: 'white', padding: 24, width: 'fit-content', margin: '0 auto' }}>
+            <div className="receive-qr">
               <img alt="Deposit address QR code" width={200} height={200} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(writeQR(depositAddress, 'svg', { border: 4 }) as string)}`} />
             </div>
-            <AddressBubble address={depositAddress} showCopyButton={true} />
+            <AddressBubble address={depositAddress} showCopyButton={true} compact />
           </>
         )}
       />,
-      'Receive from another network',
-      () => setExternalDeposit(false)
+      'Receive',
+      () => {
+        if (depositBack.current) depositBack.current();
+        else navigate('/home');
+      }
+    );
+  }
+  if (!externalDeposit && network === NETWORK_USDT) {
+    const choices = [NETWORK_ROOTSTOCK, NETWORK_LIQUID, NETWORK_SPARK];
+    return wrapPage(
+      <div style={{ display: 'grid', gap: 12 }}>
+        <ThemedText>Choose the receiving layer</ThemedText>
+        {choices.map((target) => (
+          <WalletToolButton
+            key={target}
+            onClick={() =>
+              navigate(`/receive?network=${target}&direct=1&asset=${target === NETWORK_ROOTSTOCK ? 'token:rootstock:usdt' : target === NETWORK_LIQUID ? 'token:liquid:usdt' : 'token:spark:usdb'}`)
+            }
+          >
+            {target}
+          </WalletToolButton>
+        ))}
+      </div>,
+      'Layer to receive',
+      () => setExternalDeposit(true)
     );
   }
   if ((network === NETWORK_STACKS || network === NETWORK_SPARK || network === NETWORK_ARK || network === NETWORK_ARK_MUTINYNET) && stacksTokenReceiveInfo) {
@@ -309,7 +378,6 @@ const Receive: React.FC = () => {
       ) : null}
 
       <AddressBubble address={address} showCopyButton={true} />
-      {canReceiveExternal ? <WalletToolButton onClick={() => setExternalDeposit(true)}>Receive from another network</WalletToolButton> : null}
     </div>
   );
 };

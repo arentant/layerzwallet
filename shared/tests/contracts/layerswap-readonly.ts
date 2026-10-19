@@ -38,13 +38,20 @@ async function main() {
         const info = walletNetwork(destination)?.info;
         const token = destination.tokens.find((candidate) => active(candidate) && nativeToken(candidate) && (!info || Number(candidate.decimals) === info.decimals));
         if (!token) continue;
-        const sources = (await api.sources(destination.name, tokenId(token), manual)).filter(eligible);
+        const sources = (await api.sources(destination.name, tokenId(token), manual)).filter((network) =>
+          manual ? testnet || !/testnet|sepolia|signet|mutiny|regtest/i.test(network.name) : eligible(network)
+        );
         const source = sources.find(
           (network) => network.name !== destination.name && (manual || testnet || walletNetwork(network)) && network.tokens.some((candidate) => active(candidate) && (manual || nativeToken(candidate)))
         );
         const sourceToken = source?.tokens.find((candidate) => active(candidate) && (manual || nativeToken(candidate)));
         if (!source || !sourceToken) continue;
         const route = { source_network: source.name, source_token: tokenId(sourceToken), destination_network: destination.name, destination_token: tokenId(token), use_deposit_address: manual };
+        if (manual) {
+          const tiers = await api.detailedQuote(route);
+          if (!tiers.length || tiers.some((tier) => !tier.min_amount || !tier.max_amount || tier.avg_completion_milliseconds === undefined || !Array.isArray(tier.path)))
+            throw new Error('Detailed deposit quote response is incomplete');
+        }
         const limits = await api.limits(route);
         if (!(Number(limits.min_amount) > 0)) throw new Error('Cannot check a quote with a non-positive minimum amount');
         const quote = await api.quote(route, String(limits.min_amount));

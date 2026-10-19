@@ -21,7 +21,17 @@ import {
 } from '../types/transfer';
 import { SendQuoteRequest } from '../types/send-quote';
 import { LayerswapDepositQuote, LayerswapDepositSession, LayerswapExecution, LayerswapSource } from '../types/layerswap';
-import { LayerswapApi, LayerswapApiError, LayerswapDepositAction, LayerswapNetwork, LayerswapQuote, LayerswapRoute, LayerswapSwapResponse, LayerswapToken } from './layerswap-api';
+import {
+  LayerswapApi,
+  LayerswapDetailedQuoteTier,
+  LayerswapApiError,
+  LayerswapDepositAction,
+  LayerswapNetwork,
+  LayerswapQuote,
+  LayerswapRoute,
+  LayerswapSwapResponse,
+  LayerswapToken,
+} from './layerswap-api';
 import { withTransferLock } from './transfer-lock';
 
 export const layerswapEnabled = (): boolean => process.env.EXPO_PUBLIC_LAYERSWAP_ENABLED === 'true' && !!process.env.EXPO_PUBLIC_LAYERSWAP_API_KEY;
@@ -39,6 +49,26 @@ export function isLayerswapMainnet(network: LayerswapNetwork): boolean {
 
 function tokenId(token: LayerswapToken): string {
   return token.contract && token.contract.toLowerCase() !== ZERO_ADDRESS && token.contract !== 'bitcoin' ? token.contract : token.asset || token.symbol;
+}
+
+function sameToken(left: string, right: string, networkType: string): boolean {
+  return networkType === 'evm' ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+/** Only payment-bearing fields invalidate a variable session; prices/logos are display metadata. */
+function sameVariableFunding(left: LayerswapDepositAction[], right: LayerswapDepositAction[]): boolean {
+  const identity = (actions: LayerswapDepositAction[]) =>
+    actions.map((action) => ({
+      type: action.type,
+      address: action.network?.type === 'evm' ? action.to_address?.toLowerCase() : action.to_address,
+      network: action.network?.name,
+      chain: action.network?.chain_id,
+      token: action.token ? (action.network?.type === 'evm' ? tokenId(action.token).toLowerCase() : tokenId(action.token)) : undefined,
+      decimals: action.token ? Number(action.token.decimals) : undefined,
+      callData: action.call_data || '',
+      expiresAt: action.expires_at || '',
+    }));
+  return JSON.stringify(identity(left)) === JSON.stringify(identity(right));
 }
 
 function sameAddress(left: string, right: string): boolean {
@@ -115,6 +145,7 @@ function sameQuoteTerms(left: LayerswapQuote, right: LayerswapQuote): boolean {
 }
 
 function validateQuote(quote: LayerswapQuote): void {
+  if (!quote) throw new Error('Layerswap returned no fixed-amount quote');
   const received = new BigNumber(quote.receive_amount);
   const minimum = new BigNumber(quote.min_receive_amount);
   const fee = new BigNumber(quote.total_fee);
@@ -169,6 +200,8 @@ function validateDepositData<T>(validate: () => T): T {
 }
 
 interface StoredOperation {
+  amountMode?: 'fixed' | 'variable';
+  tiers?: LayerswapDetailedQuoteTier[];
   referenceId: string;
   route: LayerswapRoute;
   amount: string;
@@ -196,6 +229,7 @@ interface StoredOperation {
 export class LayerswapTransferService implements ITransferService, RecoverableTransferFunding {
   readonly name = 'Layerswap';
   private networks: LayerswapNetwork[] = [];
+  private depositTargets = new Map<AssetId, LayerswapSource>();
   private pairs: TransferPair[] = [];
   private refreshedAt = 0;
   private discovery?: Promise<void>;
@@ -391,7 +425,10 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
         this.assertNewTransfersEnabled();
         await this.save(operation);
         try {
-          const response = await this.api.create(operation.route, operation.amount, operation.destinationAddress, operation.refundAddress, operation.referenceId);
+          const response =
+            operation.amountMode === 'variable'
+              ? await this.api.createDeposit(operation.route, operation.destinationAddress, operation.referenceId)
+              : await this.api.create(operation.route, operation.amount, operation.destinationAddress, operation.refundAddress, operation.referenceId);
           this.assertResponse(operation, response);
           operation.response = response;
           await this.save(operation);
@@ -412,15 +449,17 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
   }
 
   private assertResponse(operation: StoredOperation, response: LayerswapSwapResponse): void {
+    if (operation.amountMode !== 'variable') validateQuote(response.quote!);
     const swap = response.swap;
     if (
       !swap.id ||
       !sameAddress(swap.destination_address, operation.destinationAddress) ||
       (swap.source_address && operation.route.source_address && !sameAddress(swap.source_address, operation.route.source_address)) ||
       swap.source_network.name !== operation.route.source_network ||
+      (operation.source != null && swap.source_network.type !== operation.source.network.type) ||
       swap.destination_network.name !== operation.route.destination_network ||
-      tokenId(swap.source_token).toLowerCase() !== operation.route.source_token.toLowerCase() ||
-      tokenId(swap.destination_token).toLowerCase() !== operation.route.destination_token.toLowerCase()
+      !sameToken(tokenId(swap.source_token), operation.route.source_token, swap.source_network.type) ||
+      !sameToken(tokenId(swap.destination_token), operation.route.destination_token, swap.destination_network.type)
     )
       throw new Error('Layerswap returned a swap that does not match the approved route');
   }
@@ -469,8 +508,8 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
       sendAsset: quote.sendAsset,
       receiveAsset: quote.receiveAsset,
       sendAmount: operation.amount,
-      receiveAmount: String(response.quote.receive_amount),
-      minimumReceiveAmount: String(response.quote.min_receive_amount),
+      receiveAmount: String(response.quote?.receive_amount ?? ''),
+      minimumReceiveAmount: String(response.quote?.min_receive_amount ?? ''),
       settleAddress,
       depositActions: actions,
       depositAddress: actions.find((a) => a.type === 'transfer' || a.type === 'manual_transfer')?.to_address || undefined,
@@ -481,7 +520,7 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
     operation.execution = execution;
     await this.save(operation);
     this.fundingRequest(execution);
-    const actual = this.quoteModel(quote.sendAsset, quote.receiveAsset, operation.amount, response.quote, quote.id);
+    const actual = this.quoteModel(quote.sendAsset, quote.receiveAsset, operation.amount, response.quote!, quote.id);
     if (!sameNativeTerms(actual, quote)) throw new LayerswapQuoteChangedError(actual, execution);
     return execution;
   }
@@ -522,17 +561,17 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
     if (
       JSON.stringify(actions) !== JSON.stringify((execution as LayerswapExecution).depositActions) ||
       !sameNativeTerms(
-        this.quoteModel(execution.sendAsset, execution.receiveAsset, execution.sendAmount, response.quote, record.quoteId),
+        this.quoteModel(execution.sendAsset, execution.receiveAsset, execution.sendAmount, response.quote!, record.quoteId),
         reviewedQuote || record.reviewedQuote || (await this.preparedQuote(execution))
       )
     ) {
       (execution as LayerswapExecution).depositActions = actions;
-      execution.receiveAmount = String(response.quote.receive_amount);
-      execution.minimumReceiveAmount = String(response.quote.min_receive_amount);
+      execution.receiveAmount = String(response.quote?.receive_amount ?? '');
+      execution.minimumReceiveAmount = String(response.quote?.min_receive_amount ?? '');
       record.response = response;
       record.execution = execution as LayerswapExecution;
       await this.save(record);
-      const updated = this.quoteModel(execution.sendAsset, execution.receiveAsset, execution.sendAmount, response.quote, record.quoteId);
+      const updated = this.quoteModel(execution.sendAsset, execution.receiveAsset, execution.sendAmount, response.quote!, record.quoteId);
       throw new LayerswapQuoteChangedError(updated, execution);
     }
     this.fundingRequest(execution);
@@ -575,7 +614,7 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
   async preparedQuote(execution: TransferExecution): Promise<TransferQuote> {
     const record = (await this.records(execution.accountNumber)).find((r) => r.execution?.id === execution.id);
     if (!record?.response) throw new Error('Layerswap preparation is missing');
-    return this.quoteModel(execution.sendAsset, execution.receiveAsset, execution.sendAmount, record.response.quote, record.quoteId);
+    return this.quoteModel(execution.sendAsset, execution.receiveAsset, execution.sendAmount, record.response.quote!, record.quoteId);
   }
 
   private async poll(swapId: string): Promise<LayerswapSwapResponse | undefined> {
@@ -609,7 +648,7 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
         this.assertResponse(record, response);
         record.response = response;
         execution.status = layerswapStatus(response.swap.status, !!execution.signedTransaction || !!execution.depositTxid);
-        execution.receiveAmount = String(response.quote.receive_amount);
+        execution.receiveAmount = String(response.quote?.receive_amount ?? '');
         execution.failureReason = response.swap.fail_reason || execution.failureReason;
         execution.transactionHashes = [...new Set([...(execution.transactionHashes || []), ...(response.swap.transactions?.map((t) => t.transaction_hash).filter(Boolean) || [])])];
         execution.updatedAt = now();
@@ -655,11 +694,142 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
 
   async depositSources(destination: AssetId): Promise<LayerswapSource[]> {
     if (!this.newTransfersEnabled) return [];
-    await this.refreshCapabilities();
-    const target = findLayerswapAsset(destination, this.networks);
-    if (!target) return [];
+    // External manual discovery is independent of outgoing signing capabilities.
+    const target = findLayerswapAsset(destination, await this.api.networks());
+    if (!target) {
+      this.depositTargets.delete(destination);
+      return [];
+    }
+    this.depositTargets.set(destination, target);
     const sources = await this.api.sources(target.network.name, tokenId(target.token), true);
-    return sources.filter(isLayerswapMainnet).flatMap((network) => network.tokens.filter(tokenActive).map((token) => ({ network, token })));
+    return sources.filter((network) => !/testnet|sepolia|signet|mutiny|regtest/i.test(network.name)).flatMap((network) => network.tokens.filter(tokenActive).map((token) => ({ network, token })));
+  }
+
+  private async manualRoute(source: LayerswapSource, destination: AssetId, destinationAddress: string): Promise<LayerswapRoute> {
+    const sources = await this.depositSources(destination);
+    if (!sources.some((item) => item.network.name === source.network.name && sameToken(tokenId(item.token), tokenId(source.token), item.network.type)))
+      throw new Error('This deposit route is unavailable');
+    const target = this.depositTargets.get(destination);
+    if (!target) throw new Error('This destination is unsupported');
+    return {
+      source_network: source.network.name,
+      source_token: tokenId(source.token),
+      destination_network: target.network.name,
+      destination_token: tokenId(target.token),
+      destination_address: destinationAddress,
+      use_deposit_address: true,
+    };
+  }
+
+  async depositDetails(source: LayerswapSource, destination: AssetId, destinationAddress: string): Promise<LayerswapDetailedQuoteTier[]> {
+    const route = await this.manualRoute(source, destination, destinationAddress);
+    return this.validateTiers(await this.api.detailedQuote(route));
+  }
+
+  private validateTiers(tiers: LayerswapDetailedQuoteTier[]): LayerswapDetailedQuoteTier[] {
+    if (
+      !tiers.length ||
+      tiers.some((tier) => {
+        const fields = [
+          'min_amount',
+          'max_amount',
+          'min_amount_in_usd',
+          'max_amount_in_usd',
+          'fee_amount_for_min',
+          'fee_amount_for_max',
+          'total_percentage_fee',
+          'total_fixed_fee_in_usd',
+          'total_fixed_fee_in_source',
+          'avg_completion_milliseconds',
+        ] as const;
+        return (
+          !Array.isArray(tier.path) ||
+          tier.path.some(
+            (step) =>
+              !step.provider_name ||
+              (
+                [
+                  'id',
+                  'order',
+                  'service_fee_in_source',
+                  'service_fee_in_usd',
+                  'service_fee_percentage',
+                  'expense_in_source',
+                  'expense_fee_in_usd',
+                  'expense_fee_percentage',
+                  'fee_in_source',
+                  'fee_in_usd',
+                  'avg_completion_milliseconds',
+                ] as const
+              ).some((key) => !new BigNumber(step[key]).isFinite() || new BigNumber(step[key]).lt(0))
+          ) ||
+          fields.some((key) => !new BigNumber(tier[key]).isFinite() || new BigNumber(tier[key]).lt(0)) ||
+          new BigNumber(tier.min_amount).gt(tier.max_amount)
+        );
+      })
+    )
+      throw new Error('Layerswap returned invalid deposit limits or fees');
+    return [...tiers].sort((a, b) => new BigNumber(a.min_amount).comparedTo(b.min_amount) || 0);
+  }
+
+  async createVariableDeposit(source: LayerswapSource, destination: AssetId, destinationAddress: string, account: number): Promise<LayerswapDepositSession> {
+    // Lock the route before checking journals, including across different Receive instances.
+    return withTransferLock(
+      `layerz/manual/${this.key(account)}/${destination}/${ethers.isAddress(destinationAddress) ? destinationAddress.toLowerCase() : destinationAddress}/${source.network.name}/${source.network.type === 'evm' ? tokenId(source.token).toLowerCase() : tokenId(source.token)}`,
+      async () => {
+        const existing = (await this.records(account)).find(
+          (r) =>
+            r.amountMode === 'variable' &&
+            !r.creationRejected &&
+            r.receiveAsset === destination &&
+            sameAddress(r.destinationAddress, destinationAddress) &&
+            r.route.source_network === source.network.name &&
+            sameToken(r.route.source_token, tokenId(source.token), source.network.type) &&
+            (!r.session || !isTerminalStatus(r.session.status))
+        );
+        if (existing?.session) return existing.session;
+        let operation = existing;
+        if (!operation) {
+          this.assertNewTransfersEnabled();
+          const route = await this.manualRoute(source, destination, destinationAddress);
+          const tiers = this.validateTiers(await this.api.detailedQuote(route));
+          const reference = id();
+          operation = {
+            amountMode: 'variable',
+            referenceId: reference,
+            quoteId: reference,
+            route,
+            amount: '',
+            refundAddress: '',
+            destinationAddress,
+            accountNumber: account,
+            receiveAsset: destination,
+            source,
+            tiers,
+          };
+        }
+        const response = await this.createOrRecover(operation);
+        this.assertResponse(operation, response);
+        const actions = response.deposit_actions || (await this.api.actions(response.swap.id));
+        this.validateManualActions(operation, actions);
+        operation.response = response;
+        operation.session = this.depositSession(operation, response, actions, false);
+        await this.save(operation);
+        return operation.session;
+      },
+      true
+    );
+  }
+
+  async refreshDepositDetails(session: LayerswapDepositSession): Promise<LayerswapDetailedQuoteTier[]> {
+    const record = (await this.records(session.accountNumber)).find((r) => r.session?.id === session.id);
+    if (!record || record.amountMode !== 'variable') throw new Error('This deposit uses a fixed quote');
+    // Estimate refreshes never replace funding instructions or require another payment review.
+    const tiers = this.validateTiers(await this.api.detailedQuote(record.route));
+    record.tiers = tiers;
+    record.session!.tiers = tiers;
+    await this.save(record, record.revision || 0);
+    return tiers;
   }
 
   async depositQuote(source: LayerswapSource, destination: AssetId, destinationAddress: string, amount: string): Promise<LayerswapDepositQuote> {
@@ -725,12 +895,12 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
     await this.save(operation);
     const actions = response.deposit_actions || (await this.api.actions(response.swap.id));
     this.validateManualActions(operation, actions);
-    const changed = !sameQuoteTerms(response.quote, quote.quote);
+    const changed = !sameQuoteTerms(response.quote!, quote.quote);
     const session = this.depositSession(operation, response, actions, changed);
     operation.session = session;
     if (!changed) operation.reviewedDepositQuote = quote;
     await this.save(operation);
-    if (changed) throw new LayerswapDepositQuoteChangedError({ ...quote, quote: response.quote, expiresAt: now() + 60 });
+    if (changed) throw new LayerswapDepositQuoteChangedError({ ...quote, quote: response.quote!, expiresAt: now() + 60 });
     return operation.session!;
   }
 
@@ -738,10 +908,14 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
     if (
       actions.length !== 1 ||
       actions[0].type !== 'manual_transfer' ||
+      (actions[0].step != null && actions[0].step !== 'deposit') ||
+      (actions[0].status != null && actions[0].status !== 'action_required') ||
+      (actions[0].expires_at != null && (!Number.isFinite(Date.parse(actions[0].expires_at)) || Date.parse(actions[0].expires_at) <= Date.now())) ||
       actions[0].call_data ||
       !actions[0].to_address ||
-      !actions[0].amount_in_base_units ||
-      !/^\d+$/.test(actions[0].amount_in_base_units)
+      (operation.amountMode !== 'variable' && (!actions[0].amount_in_base_units || !/^\d+$/.test(actions[0].amount_in_base_units))) ||
+      // Amountless deposits may still include a provider estimate. It is not a payment requirement.
+      (operation.amountMode === 'variable' && actions[0].amount_in_base_units != null && !/^\d+$/.test(actions[0].amount_in_base_units))
     )
       throw new Error('This route does not provide compatible wallet/exchange deposit instructions');
     const action = actions[0];
@@ -751,18 +925,27 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
       action.network.type !== source.network.type ||
       (source.network.type === 'evm' && action.network.chain_id !== source.network.chain_id) ||
       !action.token ||
-      tokenId(action.token).toLowerCase() !== tokenId(source.token).toLowerCase() ||
+      !sameToken(tokenId(action.token), tokenId(source.token), source.network.type) ||
       Number(action.token.decimals) !== Number(source.token.decimals)
     )
       throw new Error('Deposit instructions do not match the selected source');
-    if (!new BigNumber(action.amount_in_base_units!).eq(new BigNumber(operation.amount).times(new BigNumber(10).pow(Number(source.token.decimals)))))
+    if (operation.amountMode !== 'variable' && !new BigNumber(action.amount_in_base_units!).eq(new BigNumber(operation.amount).times(new BigNumber(10).pow(Number(source.token.decimals)))))
       throw new Error('Deposit instructions do not match the reviewed amount');
-    validateLayerswapRefundAddress(source, action.to_address!);
+    if (source.network.type === 'evm' || source.network.type === 'bitcoin') validateLayerswapRefundAddress(source, action.to_address!);
+    else if (!/^[A-Za-z0-9:_-]{20,128}$/.test(action.to_address!)) throw new Error('Invalid external deposit address');
+  }
+
+  private depositStatus(response: LayerswapSwapResponse): TransferStatus {
+    const funded = response.swap.transactions?.some((t) => t.type === 'input' && t.status !== 'failed' && !!t.transaction_hash && (t.amount == null || new BigNumber(t.amount).gt(0)));
+    if (!funded && response.swap.close_date && Date.parse(response.swap.close_date) <= Date.now() && response.swap.status === 'user_transfer_pending') return 'expired';
+    return layerswapStatus(response.swap.status, !!funded);
   }
 
   private depositSession(operation: StoredOperation, response: LayerswapSwapResponse, actions: LayerswapDepositAction[], needsReview: boolean): LayerswapDepositSession {
-    validateQuote(response.quote);
+    if (operation.amountMode !== 'variable') validateQuote(response.quote!);
     return {
+      amountMode: operation.amountMode,
+      tiers: operation.tiers,
       id: response.swap.id,
       accountNumber: operation.accountNumber,
       destinationAsset: operation.receiveAsset,
@@ -770,10 +953,10 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
       source: operation.source!,
       refundAddress: operation.refundAddress,
       amount: operation.amount,
-      receiveAmount: String(response.quote.receive_amount),
-      minimumReceiveAmount: String(response.quote.min_receive_amount),
-      status: layerswapStatus(response.swap.status),
-      reviewedMinimumReceiveAmount: String((needsReview ? operation.reviewedDepositQuote?.quote : response.quote)?.min_receive_amount ?? response.quote.min_receive_amount),
+      receiveAmount: String(response.quote?.receive_amount ?? ''),
+      minimumReceiveAmount: String(response.quote?.min_receive_amount ?? ''),
+      status: this.depositStatus(response),
+      reviewedMinimumReceiveAmount: String((needsReview ? operation.reviewedDepositQuote?.quote : response.quote)?.min_receive_amount ?? response.quote?.min_receive_amount ?? ''),
       actions,
       needsReview,
       createdAt: Math.floor(Date.parse(response.swap.created_date) / 1000),
@@ -791,7 +974,7 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
       destinationAsset: record.receiveAsset,
       destinationAddress: record.destinationAddress,
       amount: record.amount,
-      quote: record.response.quote,
+      quote: record.response.quote!,
       expiresAt: now() + 60,
     };
   }
@@ -805,26 +988,38 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
         .filter((r) => r.session)
         .map(async (r) => {
           const session = r.session!;
-          const revision = r.revision || 0;
+          let revision = r.revision || 0;
+          const expiredAt = [r.response?.swap.close_date, ...session.actions.map((action) => action.expires_at)].filter((value): value is string => !!value);
+          if (session.status === 'waiting' && expiredAt.some((value) => !Number.isFinite(Date.parse(value)) || Date.parse(value) <= Date.now())) {
+            session.needsReview = true;
+            session.failureReason = 'Deposit instructions expired. Check tracking before sending another payment.';
+            await this.save(r, revision);
+            revision = r.revision || 0;
+          }
           if (!isTerminalStatus(session.status)) {
             try {
               const response = await this.poll(session.id);
               if (response) {
                 const status = validateDepositData(() => {
                   this.assertResponse(r, response);
-                  validateQuote(response.quote);
-                  return layerswapStatus(response.swap.status);
+                  if (r.amountMode !== 'variable') validateQuote(response.quote!);
+                  return this.depositStatus(response);
                 });
                 if (status === 'waiting') {
                   const actions = response.deposit_actions || (await this.api.actions(session.id));
                   validateDepositData(() => this.validateManualActions(r, actions));
                   session.needsReview =
-                    !!session.needsReview || !r.reviewedDepositQuote || !sameQuoteTerms(r.reviewedDepositQuote.quote, response.quote) || JSON.stringify(session.actions) !== JSON.stringify(actions);
+                    r.amountMode === 'variable'
+                      ? !!session.needsReview || !sameVariableFunding(session.actions, actions)
+                      : !!session.needsReview ||
+                        !r.reviewedDepositQuote ||
+                        !sameQuoteTerms(r.reviewedDepositQuote.quote, response.quote!) ||
+                        JSON.stringify(session.actions) !== JSON.stringify(actions);
                   session.actions = actions;
                 } else session.needsReview = false;
                 session.reviewedMinimumReceiveAmount ??= String(r.reviewedDepositQuote?.quote.min_receive_amount ?? session.minimumReceiveAmount);
-                session.receiveAmount = String(response.quote.receive_amount);
-                session.minimumReceiveAmount = String(response.quote.min_receive_amount);
+                session.receiveAmount = String(response.quote?.receive_amount ?? '');
+                session.minimumReceiveAmount = String(response.quote?.min_receive_amount ?? '');
                 const payouts = response.swap.transactions?.filter(
                   (t) =>
                     t.type === 'output' &&
@@ -838,7 +1033,7 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
                 );
                 if (status === 'completed' && payouts?.length) session.settledAmount = payouts.reduce((sum, t) => sum.plus(t.amount!), new BigNumber(0)).toFixed();
                 r.response = response;
-                session.status = layerswapStatus(response.swap.status);
+                session.status = status;
                 session.updatedAt = now();
                 session.failureReason = response.swap.fail_reason || session.failureReason;
                 session.transactionHashes = [...new Set([...(session.transactionHashes || []), ...(response.swap.transactions?.map((t) => t.transaction_hash).filter(Boolean) || [])])];
@@ -878,7 +1073,12 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
               const actions = response.deposit_actions || (await this.api.actions(response.swap.id));
               this.validateManualActions(record, actions);
               record.response = response;
-              record.session = this.depositSession(record, response, actions, !record.reviewedDepositQuote || !sameQuoteTerms(record.reviewedDepositQuote.quote, response.quote));
+              record.session = this.depositSession(
+                record,
+                response,
+                actions,
+                record.amountMode !== 'variable' && (!record.reviewedDepositQuote || !sameQuoteTerms(record.reviewedDepositQuote.quote, response.quote!))
+              );
               await this.save(record);
             }
           } catch (error) {

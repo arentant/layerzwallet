@@ -1,14 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Pressable as RNPressable, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo } from 'react';
+import { Pressable as RNPressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Pressable from '@/components/Pressable';
 import { ThemedText } from '@/components/ThemedText';
-import AssetListItem from '@/components/transfer/AssetListItem';
+import AssetPicker from '@/components/transfer/AssetPicker';
 import { useSetting } from '@shared/hooks/useSettings';
 import { getAssetInfo } from '@shared/models/asset-info';
 import { getIsTestnet } from '@shared/models/network-getters';
@@ -34,9 +34,6 @@ export default function SelectAsset() {
   const params = useLocalSearchParams<SelectAssetParams>();
   const { setSendAsset, setReceiveAsset, transferService } = useTransferFlow();
   const { pairs } = useSupportedTransferPairs(transferService);
-  const [searchText, setSearchText] = useState('');
-  const searchInputRef = useRef<TextInput>(null);
-  const flatListRef = useRef<FlatList>(null);
 
   const translateY = useSharedValue(screenHeight);
   const scrollOffset = useSharedValue(0);
@@ -58,15 +55,6 @@ export default function SelectAsset() {
     return assets.filter((assetId) => !getIsTestnet(getAssetInfo(assetId).network));
   }, [pairs, showTestnets]);
 
-  const filteredAssets = useMemo(() => {
-    if (!searchText.trim()) return allAssets;
-    const query = searchText.toLowerCase();
-    return allAssets.filter((assetId) => {
-      const assetInfo = getAssetInfo(assetId);
-      return assetInfo.name.toLowerCase().includes(query) || assetInfo.ticker.toLowerCase().includes(query) || assetInfo.networkDisplayName.toLowerCase().includes(query);
-    });
-  }, [allAssets, searchText]);
-
   const handleDismiss = useCallback(() => {
     router.back();
   }, [router]);
@@ -87,10 +75,6 @@ export default function SelectAsset() {
       setReceiveAsset(asset);
     }
     router.back();
-  };
-
-  const handleSearchContainerPress = () => {
-    searchInputRef.current?.focus();
   };
 
   const nativeGesture = Gesture.Native();
@@ -119,10 +103,6 @@ export default function SelectAsset() {
     opacity: 1 - translateY.value / (screenHeight * 0.75),
   }));
 
-  const renderItem = ({ item, index }: { item: AssetId; index: number }) => (
-    <AssetListItem asset={item} onPress={() => handleSelectAsset(item)} isFirst={index === 0} isLast={index === filteredAssets.length - 1} testID={`TransferAsset-${item}`} />
-  );
-
   return (
     <GestureHandlerRootView style={styles.gestureRoot}>
       <Animated.View style={[styles.overlay, overlayAnimatedStyle]}>
@@ -143,47 +123,13 @@ export default function SelectAsset() {
                 </Pressable>
               </View>
 
-              {/* Search Input */}
-              <Pressable style={styles.searchContainer} onPress={handleSearchContainerPress} activeOpacity={1}>
-                <Ionicons name="search" size={18} color="rgba(255, 255, 255, 0.4)" style={styles.searchIcon} />
-                <TextInput
-                  ref={searchInputRef}
-                  style={styles.searchInput}
-                  placeholder="Search"
-                  placeholderTextColor="rgba(255, 255, 255, 0.4)"
-                  value={searchText}
-                  onChangeText={setSearchText}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  returnKeyType="search"
-                  clearButtonMode="while-editing"
-                  testID="SelectAssetSearch"
-                />
-              </Pressable>
-
-              {/* Asset List */}
-              <GestureDetector gesture={nativeGesture}>
-                <FlatList
-                  ref={flatListRef}
-                  data={filteredAssets}
-                  renderItem={renderItem}
-                  keyExtractor={(item) => item}
-                  contentContainerStyle={[styles.listContent, { paddingBottom: 40 + insets.bottom }]}
-                  ItemSeparatorComponent={() => <View style={styles.separator} />}
-                  showsVerticalScrollIndicator={false}
-                  keyboardShouldPersistTaps="handled"
-                  keyboardDismissMode="on-drag"
-                  onScroll={(e) => {
-                    setSharedValue(scrollOffset, e.nativeEvent.contentOffset.y);
-                  }}
-                  scrollEventThrottle={16}
-                  ListEmptyComponent={
-                    <View style={styles.emptyState}>
-                      <ThemedText style={styles.emptyText}>No assets found</ThemedText>
-                    </View>
-                  }
-                />
-              </GestureDetector>
+              <AssetPicker
+                items={allAssets.map((asset) => ({ asset, ...getAssetInfo(asset) }))}
+                onSelect={(asset) => handleSelectAsset(asset as AssetId)}
+                bottomInset={insets.bottom}
+                wrapList={(list) => <GestureDetector gesture={nativeGesture}>{list}</GestureDetector>}
+                onScroll={(event) => setSharedValue(scrollOffset, event.nativeEvent.contentOffset.y)}
+              />
             </View>
           </Animated.View>
         </GestureDetector>

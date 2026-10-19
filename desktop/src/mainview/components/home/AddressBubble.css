@@ -75,3 +75,22 @@
     transform: translateX(50%) scale(0.8);
   }
 }
+
+.wallet-address-row--compact {
+  flex-direction: column;
+  gap: 12px;
+  margin: 16px 0 0;
+  width: 100%;
+}
+.wallet-address-row--compact .wallet-address-bubble {
+  width: 100%;
+  background: transparent;
+  padding: 0 4px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.wallet-address-row--compact .wallet-tool-button {
+  justify-content: center;
+  width: 100%;
+  min-height: 40px;
+}

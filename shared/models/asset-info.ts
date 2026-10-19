@@ -1,6 +1,6 @@
 import { AllNetworkInfos } from './all-network-infos';
 import { getTokenInfo, USDT_TOKENS } from './token-list';
-import { NETWORK_BITCOIN, NETWORK_LIQUID, NETWORK_LIQUID_TESTNET, NETWORK_SPARK, Networks } from '../types/networks';
+import { NETWORK_BITCOIN, NETWORK_ROOTSTOCK, NETWORK_LIQUID, NETWORK_LIQUID_TESTNET, NETWORK_SPARK, Networks } from '../types/networks';
 import { ASSET_IDS, AssetId, AssetInfo } from '../types/asset';
 
 const ASSET_ID_SET = new Set<string>(ASSET_IDS);
@@ -34,6 +34,7 @@ function getNativeName(network: Networks): string {
 }
 
 function resolveTokenId(network: Networks, tokenRef: string): string {
+  if (tokenRef === 'usdt' && network === NETWORK_ROOTSTOCK) return USDT_TOKENS[NETWORK_ROOTSTOCK][0];
   if (tokenRef === 'usdt' && network === NETWORK_LIQUID) {
     return USDT_TOKENS[NETWORK_LIQUID][0];
   }
@@ -79,4 +80,12 @@ export function getAssetInfo(assetId: AssetId): AssetInfo {
   }
 
   throw new Error(`Invalid asset id: ${assetId}`);
+}
+
+/** Map existing receiving tokens to the transfer catalog without substituting the native asset. */
+export function getReceivingTokenAsset(network: Networks, tokenId: string): AssetId | undefined {
+  return ASSET_IDS.find((asset) => {
+    const info = getAssetInfo(asset);
+    return info.network === network && !!info.tokenId && (AllNetworkInfos[network].isEVM ? info.tokenId.toLowerCase() === tokenId.toLowerCase() : info.tokenId === tokenId);
+  });
 }

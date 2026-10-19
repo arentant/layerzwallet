@@ -3,6 +3,9 @@ export type LayerswapDecimal = string | number;
 
 export interface LayerswapToken {
   symbol: string;
+  display_asset?: string;
+  logo?: string;
+  price_in_usd?: LayerswapDecimal;
   asset?: string;
   contract?: string | null;
   decimals: LayerswapDecimal;
@@ -12,6 +15,7 @@ export interface LayerswapToken {
 export interface LayerswapNetwork {
   name: string;
   display_name: string;
+  logo?: string;
   type: string;
   chain_id?: string | null;
   token?: LayerswapToken;
@@ -39,9 +43,38 @@ export interface LayerswapQuote {
   avg_completion_time: string;
 }
 
+/** Decimal values are source-token units or USD, never base units. Time is milliseconds. */
+export interface LayerswapDetailedQuoteTier {
+  min_amount: LayerswapDecimal;
+  max_amount: LayerswapDecimal;
+  min_amount_in_usd: LayerswapDecimal;
+  max_amount_in_usd: LayerswapDecimal;
+  fee_amount_for_min: LayerswapDecimal;
+  fee_amount_for_max: LayerswapDecimal;
+  total_percentage_fee: LayerswapDecimal;
+  total_fixed_fee_in_usd: LayerswapDecimal;
+  total_fixed_fee_in_source: LayerswapDecimal;
+  avg_completion_milliseconds: LayerswapDecimal;
+  path: {
+    id: LayerswapDecimal;
+    provider_name: string;
+    order: LayerswapDecimal;
+    service_fee_in_source: LayerswapDecimal;
+    service_fee_in_usd: LayerswapDecimal;
+    service_fee_percentage: LayerswapDecimal;
+    expense_in_source: LayerswapDecimal;
+    expense_fee_in_usd: LayerswapDecimal;
+    expense_fee_percentage: LayerswapDecimal;
+    fee_in_source: LayerswapDecimal;
+    fee_in_usd: LayerswapDecimal;
+    avg_completion_milliseconds: LayerswapDecimal;
+  }[];
+}
+
 export interface LayerswapDepositAction {
   type?: string | null;
   step?: string;
+  expires_at?: string | null;
   status?: string;
   order?: LayerswapDecimal | null;
   to_address?: string | null;
@@ -77,7 +110,7 @@ export interface LayerswapSwapResponse {
       max_confirmations?: LayerswapDecimal;
     }[];
   };
-  quote: LayerswapQuote;
+  quote?: LayerswapQuote;
   deposit_actions?: LayerswapDepositAction[];
 }
 
@@ -164,6 +197,32 @@ export class LayerswapApi {
     const response = await this.request<{ quote: LayerswapQuote }>('/quote', { ...route, amount, use_gasless: false, use_frontend_swap: false, refuel: false });
     if (!response.quote) throw new LayerswapApiError('Layerswap returned an empty quote', 200);
     return response.quote;
+  }
+
+  detailedQuote(route: LayerswapRoute): Promise<LayerswapDetailedQuoteTier[]> {
+    return this.request('/detailed_quote', { ...route, use_gasless: false, use_frontend_swap: false, refuel: false });
+  }
+
+  /** Manual variable-amount deposit; correlation is not server idempotency. Never retry this POST. */
+  createDeposit(route: LayerswapRoute, destinationAddress: string, referenceId: string): Promise<LayerswapSwapResponse> {
+    return this.request(
+      '/swaps',
+      {},
+      {
+        source_network: route.source_network,
+        source_token: route.source_token,
+        destination_network: route.destination_network,
+        destination_token: route.destination_token,
+        destination_address: destinationAddress,
+        reference_id: referenceId,
+        use_deposit_address: true,
+        refuel: false,
+        use_depository: false,
+        use_gasless: false,
+        use_frontend_swap: false,
+        use_unlimited_approve: false,
+      }
+    );
   }
 
   create(route: LayerswapRoute, amount: string, destinationAddress: string, refundAddress: string, referenceId: string): Promise<LayerswapSwapResponse> {

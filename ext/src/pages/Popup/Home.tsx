@@ -37,7 +37,6 @@ import { LayerzStorage } from '../../class/layerz-storage';
 import { toAssetId } from '@shared/models/asset-info';
 import TokensView from './components/TokensView';
 import { ActionPopupButton, Button, Switch } from './DesignSystem';
-import { ReceiveLightningProps } from './ReceiveLightning';
 import { SendLightningProps } from './SendLightning';
 
 const Home: React.FC = () => {
@@ -89,16 +88,6 @@ const Home: React.FC = () => {
     }
   };
 
-  const handleReceiveLightningOnSpark = () => {
-    const state: ReceiveLightningProps = { network: NETWORK_SPARK };
-    navigate('/receive-lightning', { state });
-  };
-
-  const handleReceiveLightningOnArk = () => {
-    const state: ReceiveLightningProps = { network: NETWORK_ARK };
-    navigate('/receive-lightning', { state });
-  };
-
   const handleSendLightningOnSpark = () => {
     const state: SendLightningProps = { network: NETWORK_SPARK };
     navigate('/send-lightning', { state });
@@ -133,16 +122,6 @@ const Home: React.FC = () => {
   const handleSendUSDTViaLiquid = () => {
     setNetwork(NETWORK_LIQUID);
     navigate(`/send-liquid?assetId=${USDT_TOKENS[NETWORK_LIQUID][0]}`);
-  };
-
-  const handleReceiveUSDTViaRootstock = () => {
-    setNetwork(NETWORK_ROOTSTOCK);
-    navigate('/receive');
-  };
-
-  const handleReceiveUSDTViaLiquid = () => {
-    setNetwork(NETWORK_LIQUID);
-    navigate('/receive');
   };
 
   const handleRefresh = useCallback(async () => {
@@ -269,46 +248,10 @@ const Home: React.FC = () => {
         </Button>
       )}
 
-      {network === NETWORK_LIGHTNING ? (
-        <ActionPopupButton
-          actions={[
-            {
-              label: 'Receive on Spark',
-              onClick: handleReceiveLightningOnSpark,
-            },
-            {
-              label: 'Receive on Ark',
-              onClick: handleReceiveLightningOnArk,
-            },
-            { label: 'Cancel', onClick: () => {} },
-          ]}
-        >
-          <ArrowDownRightIcon />
-          Receive
-        </ActionPopupButton>
-      ) : network === NETWORK_USDT ? (
-        <ActionPopupButton
-          actions={[
-            {
-              label: 'Receive via Rootstock',
-              onClick: handleReceiveUSDTViaRootstock,
-            },
-            {
-              label: 'Receive via Liquid',
-              onClick: handleReceiveUSDTViaLiquid,
-            },
-            { label: 'Cancel', onClick: () => {} },
-          ]}
-        >
-          <ArrowDownRightIcon />
-          Receive
-        </ActionPopupButton>
-      ) : (
-        <Button onClick={handleReceive}>
-          <ArrowDownRightIcon />
-          Receive
-        </Button>
-      )}
+      <Button onClick={handleReceive}>
+        <ArrowDownRightIcon />
+        Receive
+      </Button>
 
       {network === NETWORK_USDT ? (
         // For USDT, check if either liquid or rootstock USDT can be swapped

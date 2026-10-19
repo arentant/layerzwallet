@@ -22,6 +22,10 @@ import { NETWORK_BITCOIN } from '../../types/networks';
 import { Transaction, script, opcodes } from 'bitcoinjs-lib';
 import { encodeLayerswapBitcoinMemo } from '../../services/transfer-service-layerswap';
 
+// Bitcoin signing exercises real Bitcoin wallets; unrelated wallet SDKs must not initialize here.
+vi.mock('../../class/wallets/ark-wallet', () => ({ ArkWallet: class {} }));
+vi.mock('../../class/wallets/spark-wallet', () => ({ SparkWallet: class {} }));
+
 const { mockBroadcastV2, mockConnectMain } = vi.hoisted(() => ({
   mockBroadcastV2: vi.fn(),
   mockConnectMain: vi.fn(),

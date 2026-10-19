@@ -11,7 +11,6 @@ import { NetworkContext } from '@shared/hooks/NetworkContext';
 import { fiatOnRamp } from '@shared/models/fiat-on-ramp';
 import { USDT_TOKENS } from '@shared/models/token-list';
 import { NETWORK_LIGHTNING, NETWORK_LIQUID, NETWORK_ROOTSTOCK, NETWORK_SPARK, NETWORK_USDT, Networks } from '@shared/types/networks';
-import { ReceiveTokenProps } from '@/app/Receive';
 import { SendTokenEvmProps } from '@/app/SendTokenEvm';
 import { SendParams } from '@/app/send';
 
@@ -65,11 +64,6 @@ export default function ActionButtons({ onFundPress, highlightReceive = false, o
     onFundPress();
   };
 
-  const handleReceiveOnLightningAddress = () => {
-    onReceivePress?.();
-    router.push('/ReceiveOnLightningAddress');
-  };
-
   const handleSendUSDTViaRootstock = (contractAddress: string) => () => {
     const params: SendTokenEvmProps = { contractAddress, network: NETWORK_ROOTSTOCK };
     router.push({ pathname: '/SendTokenEvm', params });
@@ -95,28 +89,6 @@ export default function ActionButtons({ onFundPress, highlightReceive = false, o
     { children: <Action text="Cancel" />, onClick: () => {} },
   ];
 
-  const handleReceiveTokenViaRootstock = () => {
-    const params: ReceiveTokenProps = { network: NETWORK_ROOTSTOCK };
-    router.push({ pathname: '/Receive', params });
-  };
-
-  const handleReceiveTokenViaLiquid = () => {
-    const params: ReceiveTokenProps = { network: NETWORK_LIQUID };
-    router.push({ pathname: '/Receive', params });
-  };
-
-  const handleReceiveTokenViaSpark = () => {
-    const params: ReceiveTokenProps = { network: NETWORK_SPARK };
-    router.push({ pathname: '/Receive', params });
-  };
-
-  const usdtReceiveActions = [
-    { children: <Action network={NETWORK_ROOTSTOCK} text="Receive via Rootstock" />, onClick: handleReceiveTokenViaRootstock },
-    { children: <Action network={NETWORK_LIQUID} text="Receive via Liquid" />, onClick: handleReceiveTokenViaLiquid },
-    { children: <Action network={NETWORK_SPARK} text="Receive via Spark" />, onClick: handleReceiveTokenViaSpark },
-    { children: <Action text="Cancel" />, onClick: () => {} },
-  ];
-
   // Render Send button
   const renderSendButton = () => {
     if (network === NETWORK_USDT) {
@@ -131,22 +103,9 @@ export default function ActionButtons({ onFundPress, highlightReceive = false, o
   };
 
   // Render Receive button
-  const renderReceiveButton = () => {
-    if (network === NETWORK_LIGHTNING) {
-      // Default to Lightning Address receive on tap (as per master behavior)
-      return <HomeActionButton title="Receive" icon={{ name: 'call-received', type: 'material', size: 24 }} onPress={handleReceiveOnLightningAddress} glow={highlightReceive} testID="ReceiveButton" />;
-    }
-
-    if (network === NETWORK_USDT) {
-      return (
-        <ActionPopupButton actions={usdtReceiveActions} title="Layer to receive">
-          <HomeActionButton title="Receive" icon={{ name: 'call-received', type: 'material', size: 24 }} onPress={() => onReceivePress?.()} glow={highlightReceive} testID="ReceiveButton" />
-        </ActionPopupButton>
-      );
-    }
-
-    return <HomeActionButton title="Receive" icon={{ name: 'call-received', type: 'material', size: 24 }} onPress={handleReceive} glow={highlightReceive} testID="ReceiveButton" />;
-  };
+  const renderReceiveButton = () => (
+    <HomeActionButton title="Receive" icon={{ name: 'call-received', type: 'material', size: 24 }} onPress={handleReceive} glow={highlightReceive} testID="ReceiveButton" />
+  );
 
   // Render Fund button (only if canBuyWithFiat is true)
   const renderFundButton = () => {

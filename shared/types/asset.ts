@@ -33,6 +33,7 @@ export const ASSET_IDS = [
   // even though they are incorrect
   `native:${NETWORK_LIGHTNING}`,
   `native:${NETWORK_USDT}`,
+  `token:${NETWORK_ROOTSTOCK}:usdt`,
   `token:${NETWORK_LIQUID}:usdt`,
   `token:${NETWORK_SPARK}:usdb`,
   `token:${NETWORK_STACKS}:stx`,

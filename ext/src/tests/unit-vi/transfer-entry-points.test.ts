@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import useSWR from 'swr';
 import { useWalletTransferAvailability } from '@shared/hooks/useSupportedTransferPairs';
-import { useLayerswapDepositAvailability } from '@shared/hooks/useLayerswapDeposit';
+import { useLayerswapDeposit, useLayerswapDepositAvailability } from '@shared/hooks/useLayerswapDeposit';
 import { LayerswapTransferService } from '@shared/services/transfer-service-layerswap';
 import { LayerswapApi } from '@shared/services/layerswap-api';
 import { TransferServiceManager } from '@shared/services/transfer-service-manager';
@@ -71,5 +71,43 @@ describe('saved transfer entry points', () => {
     const service = new LayerswapTransferService({ getItem: async () => '', setItem: async () => {} }, new LayerswapApi(''), false);
     expect(renderHookValue(() => useLayerswapDepositAvailability(new TransferServiceManager([service]), 'native:rootstock', 1))).toBe(false);
     expect(useSWR).toHaveBeenCalledWith(['layerswap-deposits', 1], expect.any(Function), expect.any(Object));
+  });
+});
+
+describe('Receive network discovery errors', () => {
+  it.each([true, false])('keeps cached choices usable=%s and retries discovery', (cached) => {
+    const service = new LayerswapTransferService({ getItem: async () => '', setItem: async () => {} }, new LayerswapApi(''), true);
+    const manager = new TransferServiceManager([service]);
+    const retryCatalog = vi.fn(async () => {});
+    const retryHistory = vi.fn(async () => {});
+    const sources = [{ network: { name: 'ETHEREUM_MAINNET', display_name: 'Ethereum', type: 'evm', tokens: [] }, token: { symbol: 'ETH', decimals: 18 } }];
+    vi.mocked(useSWR).mockImplementation((key) =>
+      Array.isArray(key) && key[0] === 'layerswap-deposit-sources'
+        ? { data: cached ? { sources, address: 'recipient' } : undefined, error: new Error('Route not found'), isLoading: false, isValidating: false, mutate: retryCatalog }
+        : { data: [], error: undefined, isLoading: false, isValidating: false, mutate: retryHistory }
+    );
+    const flow = renderHookValue(() => useLayerswapDeposit(manager, {} as Parameters<typeof useLayerswapDeposit>[1], 'native:bitcoin', 0));
+    expect(flow.unavailableReason).toBe(cached ? '' : 'Could not discover deposit routes. Retry to check availability.');
+    expect(flow.sources).toEqual(cached ? sources : []);
+    expect(flow.error).toBe(cached ? 'Could not refresh networks. You can still choose from the available networks below.' : 'Could not load deposit networks. Please try again.');
+    flow.retry();
+    expect(retryCatalog).toHaveBeenCalledOnce();
+    expect(retryHistory).not.toHaveBeenCalled();
+  });
+
+  it('retries pending-deposit tracking separately from network discovery', () => {
+    const service = provider();
+    const retryCatalog = vi.fn(async () => {});
+    const retryHistory = vi.fn(async () => {});
+    vi.mocked(useSWR).mockImplementation((key) =>
+      Array.isArray(key) && key[0] === 'layerswap-deposits'
+        ? { data: [], error: new Error('Route not found'), isLoading: false, isValidating: false, mutate: retryHistory }
+        : { data: undefined, error: undefined, isLoading: false, isValidating: false, mutate: retryCatalog }
+    );
+    const flow = renderHookValue(() => useLayerswapDeposit(new TransferServiceManager([service]), {} as Parameters<typeof useLayerswapDeposit>[1], 'native:bitcoin', 0));
+    expect(flow.error).toBe('Could not update pending deposits. Please try again.');
+    flow.retry();
+    expect(retryHistory).toHaveBeenCalledOnce();
+    expect(retryCatalog).not.toHaveBeenCalled();
   });
 });
