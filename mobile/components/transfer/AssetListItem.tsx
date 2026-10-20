@@ -14,14 +14,23 @@ interface AssetListItemProps {
   isFirst: boolean;
   isLast: boolean;
   testID?: string;
+  disabled?: boolean;
 }
 
-export default function AssetListItem({ asset, display, onPress, isFirst, isLast, testID }: AssetListItemProps) {
+export default function AssetListItem({ asset, display, onPress, isFirst, isLast, testID, disabled }: AssetListItemProps) {
   const assetInfo = display || (asset ? getAssetInfo(asset) : undefined);
   if (!assetInfo) return null;
 
   return (
-    <Pressable style={[styles.item, isFirst && styles.firstItem, isLast && styles.lastItem]} onPress={onPress} activeOpacity={0.7} testID={testID}>
+    <Pressable
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!disabled }}
+      style={[styles.item, isFirst && styles.firstItem, isLast && styles.lastItem]}
+      onPress={onPress}
+      activeOpacity={0.7}
+      testID={testID}
+    >
       <View style={styles.iconWrapper}>
         {asset ? <TransferAssetIcon asset={asset} size={38} /> : display?.logo ? <Image source={{ uri: display.logo }} style={styles.externalIcon} /> : <View style={styles.externalIcon} />}
       </View>

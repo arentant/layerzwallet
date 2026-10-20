@@ -61,16 +61,18 @@ describe('saved transfer entry points', () => {
     const service = new LayerswapTransferService({ getItem: async () => '', setItem: async () => {} }, new LayerswapApi(''), false);
     const manager = new TransferServiceManager([service]);
     vi.mocked(useSWR).mockReturnValue({ data: [{ destinationAsset: 'native:rootstock' }], error: undefined, isLoading: false, isValidating: false, mutate: vi.fn() });
-    expect(renderHookValue(() => useLayerswapDepositAvailability(manager, 'native:rootstock', 0))).toBe(true);
-    expect(renderHookValue(() => useLayerswapDepositAvailability(manager, 'native:bitcoin', 0))).toBe(false);
-    expect(renderHookValue(() => useLayerswapDepositAvailability(manager, 'native:citrea_testnet', 0))).toBe(false);
-    expect(useSWR).toHaveBeenCalledWith(['layerswap-deposits', 0], expect.any(Function), expect.any(Object));
+    expect(renderHookValue(() => useLayerswapDepositAvailability(manager, 'native:rootstock', 0, {} as Parameters<typeof useLayerswapDepositAvailability>[3]))).toBe(true);
+    expect(renderHookValue(() => useLayerswapDepositAvailability(manager, 'native:bitcoin', 0, {} as Parameters<typeof useLayerswapDepositAvailability>[3]))).toBe(false);
+    expect(renderHookValue(() => useLayerswapDepositAvailability(manager, 'native:citrea_testnet', 0, {} as Parameters<typeof useLayerswapDepositAvailability>[3]))).toBe(false);
+    expect(useSWR).toHaveBeenCalledWith(['layerswap-explorer-deposits', 'native:rootstock', 0], expect.any(Function), expect.any(Object));
   });
 
   it('does not expose a disabled provider when there are no saved sessions', () => {
     const service = new LayerswapTransferService({ getItem: async () => '', setItem: async () => {} }, new LayerswapApi(''), false);
-    expect(renderHookValue(() => useLayerswapDepositAvailability(new TransferServiceManager([service]), 'native:rootstock', 1))).toBe(false);
-    expect(useSWR).toHaveBeenCalledWith(['layerswap-deposits', 1], expect.any(Function), expect.any(Object));
+    expect(renderHookValue(() => useLayerswapDepositAvailability(new TransferServiceManager([service]), 'native:rootstock', 1, {} as Parameters<typeof useLayerswapDepositAvailability>[3]))).toBe(
+      false
+    );
+    expect(useSWR).toHaveBeenCalledWith(['layerswap-explorer-deposits', 'native:rootstock', 1], expect.any(Function), expect.any(Object));
   });
 });
 
@@ -100,14 +102,30 @@ describe('Receive network discovery errors', () => {
     const retryCatalog = vi.fn(async () => {});
     const retryHistory = vi.fn(async () => {});
     vi.mocked(useSWR).mockImplementation((key) =>
-      Array.isArray(key) && key[0] === 'layerswap-deposits'
+      Array.isArray(key) && key[0] === 'layerswap-explorer-deposits'
         ? { data: [], error: new Error('Route not found'), isLoading: false, isValidating: false, mutate: retryHistory }
         : { data: undefined, error: undefined, isLoading: false, isValidating: false, mutate: retryCatalog }
     );
     const flow = renderHookValue(() => useLayerswapDeposit(new TransferServiceManager([service]), {} as Parameters<typeof useLayerswapDeposit>[1], 'native:bitcoin', 0));
-    expect(flow.error).toBe('Could not update pending deposits. Please try again.');
+    expect(flow.error).toBe('Could not load deposit history from Layerswap. Please try again.');
     flow.retry();
     expect(retryHistory).toHaveBeenCalledOnce();
     expect(retryCatalog).not.toHaveBeenCalled();
+  });
+});
+
+describe('Receive explorer history', () => {
+  it('searches using the selected pocket receiving address even when new deposits are disabled', async () => {
+    vi.mocked(useSWR).mockClear();
+    const service = provider();
+    const depositHistory = vi.spyOn(service, 'depositHistory').mockResolvedValue([]);
+    const getAddress = vi.fn(async () => 'pocket-seven-address');
+    vi.mocked(useSWR).mockReturnValue({ data: [], error: undefined, isLoading: false, isValidating: false, mutate: vi.fn() });
+    renderHookValue(() => useLayerswapDeposit(new TransferServiceManager([service]), { getAddress } as unknown as Parameters<typeof useLayerswapDeposit>[1], 'native:rootstock', 7));
+    const historyCall = vi.mocked(useSWR).mock.calls.find(([key]) => Array.isArray(key) && key[0] === 'layerswap-explorer-deposits');
+    expect(historyCall?.[0]).toEqual(['layerswap-explorer-deposits', 'native:rootstock', 7]);
+    await (historyCall![1] as () => Promise<unknown>)();
+    expect(getAddress).toHaveBeenCalledWith('rootstock', 7);
+    expect(depositHistory).toHaveBeenCalledWith(7, 'native:rootstock', 'pocket-seven-address');
   });
 });

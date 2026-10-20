@@ -24,6 +24,8 @@ export interface LayerswapDepositQuote {
 }
 
 export interface LayerswapDepositSession {
+  /** Explorer records without a locally validated funding preparation are tracking-only. */
+  historyOnly?: boolean;
   /** Missing on legacy records means fixed amount. */
   amountMode?: 'fixed' | 'variable';
   tiers?: LayerswapDetailedQuoteTier[];

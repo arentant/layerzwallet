@@ -19,6 +19,7 @@ export default defineConfig({
       '../shared/tests/unit-vi/bitcoin-send-quote-signing.test.ts',
       '../shared/tests/unit-vi/evm-wallet-send-quote.test.ts',
       './src/tests/unit-vi/transfer-entry-points.test.ts',
+      './src/tests/unit-vi/receive-history.test.ts',
       '../shared/tests/integration-vi/layerswap-registration.test.ts',
     ],
     dangerouslyIgnoreUnhandledErrors: false,

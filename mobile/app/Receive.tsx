@@ -190,7 +190,7 @@ function ReceiveFlow({ network, asset, accountNumber, direct }: { network: Netwo
       await Share.share({
         message:
           paymentAddress === address
-            ? `My ${capitalizeFirstLetter(paymentNetwork)} address: ${paymentAddress}`
+            ? `Receive ${asset ? getAssetInfo(asset).ticker : capitalizeFirstLetter(paymentNetwork)} on ${asset ? getAssetInfo(asset).networkDisplayName : capitalizeFirstLetter(paymentNetwork)} in Pocket ${accountNumber + 1}: ${paymentAddress}`
             : `Deposit ${flow.session?.source.token.symbol || ''} on ${paymentNetwork} to ${paymentAddress}. Receive ${asset ? getAssetInfo(asset).ticker : ''} in Layerz.`,
       });
     } finally {
@@ -299,6 +299,18 @@ function ReceiveFlow({ network, asset, accountNumber, direct }: { network: Netwo
       logoBorderRadius={12}
     />
   );
+  const destinationSummary = (
+    <View style={styles.depositDestination}>
+      {asset ? <TransferAssetIcon asset={asset} size={44} /> : null}
+      <View style={{ flex: 1, gap: 3 }}>
+        <ThemedText style={styles.depositCaption}>Receiving</ThemedText>
+        <ThemedText style={styles.depositDestinationTitle}>{asset ? `${getAssetInfo(asset).ticker} on ${getAssetInfo(asset).networkDisplayName}` : 'Into your wallet'}</ThemedText>
+      </View>
+      <View style={styles.depositPocket}>
+        <ThemedText style={styles.depositCaption}>Pocket {accountNumber + 1}</ThemedText>
+      </View>
+    </View>
+  );
   if (flow.stage !== 'direct') {
     const title = flow.stage === 'method' ? 'Receive' : flow.stage === 'chain' ? 'Select network' : flow.stage === 'token' ? 'Select token' : 'Deposit instructions';
     const back = () => (flow.stage === 'method' ? router.back() : flow.back());
@@ -314,16 +326,7 @@ function ReceiveFlow({ network, asset, accountNumber, direct }: { network: Netwo
             </Pressable>
           }
         />
-        <View style={styles.depositDestination}>
-          {asset ? <TransferAssetIcon asset={asset} size={44} /> : null}
-          <View style={{ flex: 1, gap: 3 }}>
-            <ThemedText style={styles.depositCaption}>Receiving</ThemedText>
-            <ThemedText style={styles.depositDestinationTitle}>{asset ? `${getAssetInfo(asset).ticker} on ${getAssetInfo(asset).networkDisplayName}` : 'Into your wallet'}</ThemedText>
-          </View>
-          <View style={styles.depositPocket}>
-            <ThemedText style={styles.depositCaption}>Pocket {accountNumber + 1}</ThemedText>
-          </View>
-        </View>
+        {destinationSummary}
         {flow.stage === 'chain' || flow.stage === 'token' ? (
           <View style={{ flex: 1, paddingHorizontal: 16 }}>
             {flow.error ? (
@@ -338,6 +341,7 @@ function ReceiveFlow({ network, asset, accountNumber, direct }: { network: Netwo
               </View>
             ) : null}
             <AssetPicker
+              disabled={flow.busy}
               key={flow.stage + flow.chain}
               items={
                 flow.stage === 'chain'
@@ -431,6 +435,7 @@ function ReceiveFlow({ network, asset, accountNumber, direct }: { network: Netwo
         <Stack.Screen options={{ headerShown: false }} />
 
         <ScreenHeader title={`Receive on ${capitalizeFirstLetter(network)}`} onBackPress={() => flow.setStage('method')} />
+        {destinationSummary}
 
         <ScrollView contentContainerStyle={styles.scrollContent}>
           <View style={styles.contentContainer}>
@@ -453,6 +458,7 @@ function ReceiveFlow({ network, asset, accountNumber, direct }: { network: Netwo
         <Stack.Screen options={{ headerShown: false }} />
 
         <ScreenHeader title={`Receive on ${capitalizeFirstLetter(network)}`} onBackPress={() => flow.setStage('method')} />
+        {destinationSummary}
 
         <ScrollView contentContainerStyle={styles.scrollContent}>
           <View style={styles.contentContainer}>
@@ -470,6 +476,7 @@ function ReceiveFlow({ network, asset, accountNumber, direct }: { network: Netwo
       <Stack.Screen options={{ headerShown: false }} />
 
       <ScreenHeader title={`Receive on ${capitalizeFirstLetter(network)}`} onBackPress={() => flow.setStage('method')} />
+      {destinationSummary}
 
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <View style={styles.contentContainer}>
@@ -557,7 +564,11 @@ function IncomingDepositForm({
   const [showTransactions, setShowTransactions] = useState(false);
   const session = flow.session;
   const info = asset ? getAssetInfo(asset) : undefined;
-  const pending = flow.sessions.filter((item) => item.destinationAsset === asset && isActiveStatus(item.status));
+  const deposits = flow.sessions.filter((item) => item.destinationAsset === asset);
+  const depositGroups = [
+    { title: 'Pending deposits', items: deposits.filter((item) => isActiveStatus(item.status)) },
+    { title: 'Recent deposits', items: deposits.filter((item) => !isActiveStatus(item.status)) },
+  ];
   const summaryRows = session?.tiers ? depositSummaryRows(session.tiers, session.source.token.symbol) : [];
   return (
     <View style={styles.depositForm}>
@@ -642,7 +653,8 @@ function IncomingDepositForm({
             </View>
             <View style={{ flex: 1, gap: 3 }}>
               <ThemedText style={styles.depositRouteTitle}>
-                Send {session.amountMode === 'variable' ? '' : `exactly ${session.amount} `}
+                {session.historyOnly ? 'Deposit ' : 'Send '}
+                {session.amountMode === 'variable' ? '' : `exactly ${session.amount} `}
                 {session.source.token.symbol}
               </ThemedText>
               <ThemedText style={styles.depositCaption}>{session.source.network.display_name} network</ThemedText>
@@ -653,16 +665,18 @@ function IncomingDepositForm({
             <ThemedText style={styles.depositStatusText}>{getStatusLabel(session.status)}</ThemedText>
           </View>
           <SectionContainer style={styles.depositSection} contentStyle={{ paddingVertical: 0 }}>
-            {session.status === 'waiting' && !session.needsReview ? (
+            {session.status === 'waiting' && !session.needsReview && !session.historyOnly ? (
               renderInstructions(session.actions[0].to_address!)
             ) : (
               <View style={styles.depositProgress}>
                 <Ionicons name={session.status === 'completed' ? 'checkmark-circle-outline' : session.needsReview ? 'alert-circle-outline' : 'time-outline'} size={44} color="rgba(255,255,255,0.8)" />
                 <ThemedText style={styles.depositSectionTitle}>{session.settledAmount ? `Received ${session.settledAmount} ${info?.ticker}` : getStatusLabel(session.status)}</ThemedText>
                 <ThemedText style={[styles.depositCaption, { textAlign: 'center' }]}>
-                  {session.needsReview
-                    ? 'Funding instructions changed or require review. Do not send another payment. Check tracking for help.'
-                    : 'Follow the transfer status before sending another payment.'}
+                  {session.historyOnly
+                    ? 'View this deposit on Layerswap for details and support.'
+                    : session.needsReview
+                      ? 'Funding instructions changed or require review. Do not send another payment. Check tracking for help.'
+                      : 'Follow the transfer status before sending another payment.'}
                 </ThemedText>
               </View>
             )}
@@ -777,28 +791,32 @@ function IncomingDepositForm({
           <ThemedText style={styles.depositFootnote}>Your wallet or exchange may charge a separate network or withdrawal fee.</ThemedText>
         </View>
       ) : null}
-      {flow.stage === 'method' && pending.length ? (
-        <SectionContainer title="Pending deposits" style={styles.depositSection} contentStyle={{ paddingVertical: 0 }}>
-          {pending.map((item, index) => (
-            <SettingsRow
-              descriptionStyle={[styles.depositCaption, { opacity: 1 }]}
-              key={item.id}
-              title={`${item.amountMode === 'variable' ? '' : item.amount + ' '}${item.source.token.symbol}`}
-              description={`${item.source.network.display_name} · ${item.needsReview ? 'Review updated terms' : getStatusLabel(item.status)}`}
-              icon={
-                <View style={styles.depositMethodIcon}>
-                  <Ionicons name="time-outline" size={22} color="rgba(255,255,255,0.7)" />
-                </View>
-              }
-              showBottomDivider={index < pending.length - 1}
-              disabled={flow.busy}
-              onPress={() => {
-                void flow.open(item);
-              }}
-            />
-          ))}
-        </SectionContainer>
-      ) : null}
+      {flow.stage === 'method'
+        ? depositGroups
+            .filter((group) => group.items.length)
+            .map((group) => (
+              <SectionContainer key={group.title} title={group.title} style={styles.depositSection} contentStyle={{ paddingVertical: 0 }}>
+                {group.items.map((item, index) => (
+                  <SettingsRow
+                    descriptionStyle={[styles.depositCaption, { opacity: 1 }]}
+                    key={item.id}
+                    title={`${item.amountMode === 'variable' ? '' : item.amount + ' '}${item.source.token.symbol}`}
+                    description={`${item.source.network.display_name} · ${item.needsReview ? 'Review updated terms' : getStatusLabel(item.status)}`}
+                    icon={
+                      <View style={styles.depositMethodIcon}>
+                        <Ionicons name="time-outline" size={22} color="rgba(255,255,255,0.7)" />
+                      </View>
+                    }
+                    showBottomDivider={index < group.items.length - 1}
+                    disabled={flow.busy}
+                    onPress={() => {
+                      void flow.open(item);
+                    }}
+                  />
+                ))}
+              </SectionContainer>
+            ))
+        : null}
     </View>
   );
 }

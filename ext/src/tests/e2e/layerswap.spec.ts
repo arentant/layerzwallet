@@ -31,7 +31,8 @@ test('native Layerswap quotes and external deposits survive popup reopen without
     const request = route.request();
     const path = new URL(request.url()).pathname;
     let data: unknown;
-    if (path.endsWith('/networks') || path.endsWith('/sources')) data = [btc, rootstock];
+    if (path.includes('/explorer/')) data = created ? [created] : [];
+    else if (path.endsWith('/networks') || path.endsWith('/sources')) data = [btc, rootstock];
     else if (path.endsWith('/limits')) data = { min_amount: '0.0001', max_amount: '1' };
     else if (path.endsWith('/detailed_quote')) data = [tier];
     else if (path.endsWith('/quote')) data = { quote };

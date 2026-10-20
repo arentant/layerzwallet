@@ -40,6 +40,7 @@ const now = () => Math.floor(Date.now() / 1000);
 const id = () => globalThis.crypto.randomUUID();
 const HISTORY_RETENTION = 7 * 24 * 60 * 60;
 const MAX_RESOLVED_HISTORY = 100;
+const EXPIRED_DEPOSIT_INSTRUCTIONS = 'Deposit instructions expired. Check tracking before sending another payment.';
 const recoveryDelay = (attempts: number) => Math.min(20 * 2 ** Math.min(attempts - 1, 8), 3600);
 const statusOrder: Record<TransferStatus, number> = { waiting: 0, confirming: 1, pending: 2, claimable: 2, refunding: 3, completed: 4, failed: 4, refunded: 4, expired: 4 };
 
@@ -55,16 +56,22 @@ function sameToken(left: string, right: string, networkType: string): boolean {
   return networkType === 'evm' ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
-/** Only payment-bearing fields invalidate a variable session; prices/logos are display metadata. */
-function sameVariableFunding(left: LayerswapDepositAction[], right: LayerswapDepositAction[]): boolean {
+function isExpired(timestamp: string | null | undefined): boolean {
+  return timestamp != null && (!Number.isFinite(Date.parse(timestamp)) || Date.parse(timestamp) <= Date.now());
+}
+
+/** Compare payment terms, ignoring display metadata and variable-deposit amount estimates. */
+function sameFunding(left: LayerswapDepositAction[], right: LayerswapDepositAction[], variableAmount = false): boolean {
   const identity = (actions: LayerswapDepositAction[]) =>
     actions.map((action) => ({
       type: action.type,
       address: action.network?.type === 'evm' ? action.to_address?.toLowerCase() : action.to_address,
       network: action.network?.name,
+      networkType: action.network?.type,
       chain: action.network?.chain_id,
       token: action.token ? (action.network?.type === 'evm' ? tokenId(action.token).toLowerCase() : tokenId(action.token)) : undefined,
       decimals: action.token ? Number(action.token.decimals) : undefined,
+      amount: variableAmount ? undefined : action.amount_in_base_units,
       callData: action.call_data || '',
       expiresAt: action.expires_at || '',
     }));
@@ -263,7 +270,10 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
         })
       );
       this.networks = networks;
-      this.pairs = discovered.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+      const availableAssets = new Set(assets.map(({ asset }) => asset));
+      this.pairs = discovered.flatMap((result, index) =>
+        result.status === 'fulfilled' ? result.value : this.pairs.filter((pair) => pair.receiveAssetId === assets[index].asset && availableAssets.has(pair.sendAssetId))
+      );
       this.refreshedAt = Date.now();
     })().finally(() => {
       this.discovery = undefined;
@@ -331,7 +341,16 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
 
   private async records(account: number): Promise<StoredOperation[]> {
     const raw = await this.storage.getItem(this.key(account));
-    return raw ? (JSON.parse(raw) as StoredOperation[]) : [];
+    const records = raw ? (JSON.parse(raw) as StoredOperation[]) : [];
+    for (const record of records) {
+      // Older clients persisted local expiry even while the provider was still waiting for funding.
+      if (record.session?.status === 'expired' && record.response?.swap.status === 'user_transfer_pending') {
+        record.session.status = this.depositStatus(record.response);
+        record.session.needsReview = record.session.status === 'waiting';
+        delete record.resolvedAt;
+      }
+    }
+    return records;
   }
 
   private save(operation: StoredOperation, expectedRevision?: number): Promise<void> {
@@ -529,6 +548,9 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
     const actions = (execution as LayerswapExecution).depositActions || [];
     if (actions.length !== 1 || !['transfer', 'manual_transfer'].includes(actions[0].type || '')) throw new Error('This Layerswap funding action is not supported. Choose another route.');
     const action = actions[0];
+    if ((action.step != null && action.step !== 'deposit') || (action.status != null && action.status !== 'action_required'))
+      throw new Error('Layerswap funding instructions no longer require a deposit');
+    if (isExpired(action.expires_at)) throw new Error('Layerswap funding instructions expired. Request a new quote.');
     const info = getAssetInfo(execution.sendAsset);
     const matched = action.network && action.token && findLayerswapAsset(execution.sendAsset, [{ ...action.network, tokens: [action.token] }]);
     if (!matched || !action.to_address || !action.amount_in_base_units || !/^\d+$/.test(action.amount_in_base_units)) throw new Error('Invalid Layerswap funding instructions');
@@ -557,9 +579,11 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
     if (!record) throw new Error('Layerswap preparation is missing');
     this.assertResponse(record, response);
     if (response.swap.status !== 'user_transfer_pending') throw new Error('This swap is already funded or no longer accepts a deposit');
+    if (isExpired(response.swap.close_date)) throw new Error('Layerswap funding instructions expired. Request a new quote.');
     const actions = response.deposit_actions || (await this.api.actions(execution.id, record.route.source_address));
+    this.fundingRequest({ ...execution, depositActions: actions } as LayerswapExecution);
     if (
-      JSON.stringify(actions) !== JSON.stringify((execution as LayerswapExecution).depositActions) ||
+      !sameFunding(actions, (execution as LayerswapExecution).depositActions || []) ||
       !sameNativeTerms(
         this.quoteModel(execution.sendAsset, execution.receiveAsset, execution.sendAmount, response.quote!, record.quoteId),
         reviewedQuote || record.reviewedQuote || (await this.preparedQuote(execution))
@@ -910,7 +934,7 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
       actions[0].type !== 'manual_transfer' ||
       (actions[0].step != null && actions[0].step !== 'deposit') ||
       (actions[0].status != null && actions[0].status !== 'action_required') ||
-      (actions[0].expires_at != null && (!Number.isFinite(Date.parse(actions[0].expires_at)) || Date.parse(actions[0].expires_at) <= Date.now())) ||
+      isExpired(actions[0].expires_at) ||
       actions[0].call_data ||
       !actions[0].to_address ||
       (operation.amountMode !== 'variable' && (!actions[0].amount_in_base_units || !/^\d+$/.test(actions[0].amount_in_base_units))) ||
@@ -937,12 +961,14 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
 
   private depositStatus(response: LayerswapSwapResponse): TransferStatus {
     const funded = response.swap.transactions?.some((t) => t.type === 'input' && t.status !== 'failed' && !!t.transaction_hash && (t.amount == null || new BigNumber(t.amount).gt(0)));
-    if (!funded && response.swap.close_date && Date.parse(response.swap.close_date) <= Date.now() && response.swap.status === 'user_transfer_pending') return 'expired';
+    // Only the provider can resolve a swap; local expiry must not stop tracking delayed funding.
     return layerswapStatus(response.swap.status, !!funded);
   }
 
   private depositSession(operation: StoredOperation, response: LayerswapSwapResponse, actions: LayerswapDepositAction[], needsReview: boolean): LayerswapDepositSession {
     if (operation.amountMode !== 'variable') validateQuote(response.quote!);
+    const status = this.depositStatus(response);
+    const expired = status === 'waiting' && isExpired(response.swap.close_date);
     return {
       amountMode: operation.amountMode,
       tiers: operation.tiers,
@@ -955,10 +981,11 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
       amount: operation.amount,
       receiveAmount: String(response.quote?.receive_amount ?? ''),
       minimumReceiveAmount: String(response.quote?.min_receive_amount ?? ''),
-      status: this.depositStatus(response),
+      status,
       reviewedMinimumReceiveAmount: String((needsReview ? operation.reviewedDepositQuote?.quote : response.quote)?.min_receive_amount ?? response.quote?.min_receive_amount ?? ''),
       actions,
-      needsReview,
+      needsReview: needsReview || expired,
+      failureReason: expired ? EXPIRED_DEPOSIT_INSTRUCTIONS : undefined,
       createdAt: Math.floor(Date.parse(response.swap.created_date) / 1000),
       updatedAt: now(),
     };
@@ -979,6 +1006,70 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
     };
   }
 
+  /** Discover incoming history by receiving address, including deposits from another device. */
+  async depositHistory(account: number, destination: AssetId, address: string): Promise<LayerswapDepositSession[]> {
+    if (!isBitcoinOrEvmMainnetAsset(destination) || !address.trim()) return [];
+    const [rows, saved] = await Promise.all([this.api.explorer(address), this.depositSessions(account)]);
+    const sessions = new Map<string, LayerswapDepositSession>();
+    // Keep newly created pending deposits reachable while explorer indexing catches up.
+    for (const session of saved) {
+      if (session.destinationAsset === destination && sameAddress(session.destinationAddress, address) && !isTerminalStatus(session.status)) sessions.set(session.id, session);
+    }
+    for (const response of rows) {
+      const { swap } = response;
+      if (!swap || !sameAddress(swap.destination_address, address)) continue;
+      const target = findLayerswapAsset(destination, [{ ...swap.destination_network, tokens: [swap.destination_token] }]);
+      if (!target) continue;
+      const local = saved.find(
+        (session) =>
+          session.id === swap.id &&
+          session.destinationAsset === destination &&
+          sameAddress(session.destinationAddress, address) &&
+          session.source.network.name === swap.source_network.name &&
+          session.source.network.type === swap.source_network.type &&
+          String(session.source.network.chain_id) === String(swap.source_network.chain_id) &&
+          sameToken(tokenId(session.source.token), tokenId(swap.source_token), swap.source_network.type) &&
+          Number(session.source.token.decimals) === Number(swap.source_token.decimals)
+      );
+      const status = this.depositStatus(response);
+      const payouts = swap.transactions?.filter(
+        (transaction) =>
+          transaction.type === 'output' &&
+          transaction.status === 'completed' &&
+          (!transaction.to || sameAddress(transaction.to, address)) &&
+          transaction.network?.name === swap.destination_network.name &&
+          transaction.token &&
+          sameToken(tokenId(transaction.token), tokenId(swap.destination_token), swap.destination_network.type) &&
+          new BigNumber(transaction.amount ?? NaN).isFinite() &&
+          new BigNumber(transaction.amount!).gte(0)
+      );
+      sessions.set(swap.id, {
+        ...local,
+        historyOnly: !local,
+        amountMode: local ? local.amountMode : 'variable',
+        id: swap.id,
+        accountNumber: account,
+        destinationAsset: destination,
+        destinationAddress: address,
+        source: { network: swap.source_network, token: swap.source_token },
+        refundAddress: local?.refundAddress || '',
+        amount: String(local?.amount ?? swap.requested_amount ?? ''),
+        receiveAmount: String(response.quote?.receive_amount ?? local?.receiveAmount ?? ''),
+        minimumReceiveAmount: String(response.quote?.min_receive_amount ?? local?.minimumReceiveAmount ?? ''),
+        settledAmount: status === 'completed' && payouts?.length ? payouts.reduce((sum, transaction) => sum.plus(transaction.amount!), new BigNumber(0)).toFixed() : local?.settledAmount,
+        status,
+        // Explorer history is never a source of instructions to send funds.
+        actions: local?.actions || [],
+        needsReview: local?.needsReview || (status === 'waiting' && !!local && local.status !== 'waiting'),
+        failureReason: swap.fail_reason || (status !== 'waiting' && local?.failureReason === EXPIRED_DEPOSIT_INSTRUCTIONS ? undefined : local?.failureReason),
+        createdAt: Math.floor(Date.parse(swap.created_date) / 1000),
+        updatedAt: now(),
+        transactionHashes: [...new Set([...(local?.transactionHashes || []), ...(swap.transactions?.map((transaction) => transaction.transaction_hash).filter(Boolean) || [])])],
+      });
+    }
+    return [...sessions.values()].sort((a, b) => b.createdAt - a.createdAt);
+  }
+
   async depositSessions(account: number): Promise<LayerswapDepositSession[]> {
     await this.pruneHistory(account);
     await this.recoverPreparations(account);
@@ -989,10 +1080,10 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
         .map(async (r) => {
           const session = r.session!;
           let revision = r.revision || 0;
-          const expiredAt = [r.response?.swap.close_date, ...session.actions.map((action) => action.expires_at)].filter((value): value is string => !!value);
-          if (session.status === 'waiting' && expiredAt.some((value) => !Number.isFinite(Date.parse(value)) || Date.parse(value) <= Date.now())) {
+          const expiredAt = [r.response?.swap.close_date, ...session.actions.map((action) => action.expires_at)];
+          if (session.status === 'waiting' && expiredAt.some(isExpired)) {
             session.needsReview = true;
-            session.failureReason = 'Deposit instructions expired. Check tracking before sending another payment.';
+            session.failureReason = EXPIRED_DEPOSIT_INSTRUCTIONS;
             await this.save(r, revision);
             revision = r.revision || 0;
           }
@@ -1008,13 +1099,13 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
                 if (status === 'waiting') {
                   const actions = response.deposit_actions || (await this.api.actions(session.id));
                   validateDepositData(() => this.validateManualActions(r, actions));
+                  const expired = isExpired(response.swap.close_date);
                   session.needsReview =
-                    r.amountMode === 'variable'
-                      ? !!session.needsReview || !sameVariableFunding(session.actions, actions)
-                      : !!session.needsReview ||
-                        !r.reviewedDepositQuote ||
-                        !sameQuoteTerms(r.reviewedDepositQuote.quote, response.quote!) ||
-                        JSON.stringify(session.actions) !== JSON.stringify(actions);
+                    !!session.needsReview ||
+                    expired ||
+                    !sameFunding(session.actions, actions, r.amountMode === 'variable') ||
+                    (r.amountMode !== 'variable' && (!r.reviewedDepositQuote || !sameQuoteTerms(r.reviewedDepositQuote.quote, response.quote!)));
+                  if (expired) session.failureReason = EXPIRED_DEPOSIT_INSTRUCTIONS;
                   session.actions = actions;
                 } else session.needsReview = false;
                 session.reviewedMinimumReceiveAmount ??= String(r.reviewedDepositQuote?.quote.min_receive_amount ?? session.minimumReceiveAmount);
@@ -1035,7 +1126,7 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
                 r.response = response;
                 session.status = status;
                 session.updatedAt = now();
-                session.failureReason = response.swap.fail_reason || session.failureReason;
+                session.failureReason = response.swap.fail_reason || (status !== 'waiting' && session.failureReason === EXPIRED_DEPOSIT_INSTRUCTIONS ? undefined : session.failureReason);
                 session.transactionHashes = [...new Set([...(session.transactionHashes || []), ...(response.swap.transactions?.map((t) => t.transaction_hash).filter(Boolean) || [])])];
                 await this.save(r, revision);
               }

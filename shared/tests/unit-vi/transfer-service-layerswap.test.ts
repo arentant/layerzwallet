@@ -69,6 +69,39 @@ function setup() {
 beforeEach(() => vi.restoreAllMocks());
 
 describe('Layerswap discovery and quoting', () => {
+  it('retains cached routes when all source requests fail during a refresh', async () => {
+    const { service, api } = setup();
+    await service.refreshCapabilities();
+    const pairs = service.getSupportedPairs();
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
+    api.sources.mockRejectedValue(new Error('Sources unavailable'));
+    await service.refreshCapabilities();
+    expect(service.getSupportedPairs()).toEqual(pairs);
+    await expect(service.getQuote('native:bitcoin', 'native:rootstock', '0.001')).resolves.toMatchObject({ serviceName: 'Layerswap' });
+  });
+
+  it('retains only failed destinations while applying successful route removals', async () => {
+    const { service, api } = setup();
+    await service.refreshCapabilities();
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
+    api.sources.mockImplementation(async (network) => {
+      if (network === evm.name) throw new Error('Sources unavailable');
+      return [];
+    });
+    await service.refreshCapabilities();
+    expect(service.getSupportedPairs()).toEqual([{ sendAssetId: 'native:bitcoin', receiveAssetId: 'native:rootstock' }]);
+  });
+
+  it('does not retain routes for assets removed from the network catalog', async () => {
+    const { service, api } = setup();
+    await service.refreshCapabilities();
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
+    api.networks.mockResolvedValue([evm]);
+    api.sources.mockRejectedValue(new Error('Sources unavailable'));
+    await service.refreshCapabilities();
+    expect(service.getSupportedPairs()).toEqual([]);
+  });
+
   it('does not block an existing provider while rediscovering a known unsupported route', async () => {
     const { api, service } = setup();
     api.sources.mockResolvedValue([]);
@@ -178,6 +211,46 @@ describe('Layerswap discovery and quoting', () => {
 });
 
 describe('Layerswap funding and recovery', () => {
+  it('revalidates unchanged payments when only display metadata changes', async () => {
+    const { service, result } = setup();
+    const quote = await service.getQuote('native:bitcoin', 'native:rootstock', '0.001');
+    const execution = await service.executeTransfer(quote, 0, recipient, sourceAddress);
+    result.deposit_actions![0].token = { ...btcToken, price_in_usd: '100001', logo: 'updated.svg' };
+    result.deposit_actions![0].network = { ...btc, display_name: 'Updated Bitcoin', logo: 'network.svg' };
+    await expect(service.revalidate(execution, quote)).resolves.toBeUndefined();
+  });
+
+  it('still requires another review when the Bitcoin payment memo changes', async () => {
+    const { service, result } = setup();
+    const quote = await service.getQuote('native:bitcoin', 'native:rootstock', '0.001');
+    const execution = await service.executeTransfer(quote, 0, recipient, sourceAddress);
+    result.deposit_actions![0].call_data = '12345;';
+    await expect(service.revalidate(execution, quote)).rejects.toBeInstanceOf(LayerswapQuoteChangedError);
+  });
+
+  it.each(['expires_at', 'close_date'])('rejects funding after %s passes within the quote lifetime', async (field) => {
+    const { service, result } = setup();
+    const expiry = new Date(Date.now() + 1000).toISOString();
+    if (field === 'expires_at') result.deposit_actions![0].expires_at = expiry;
+    else result.swap.close_date = expiry;
+    const quote = await service.getQuote('native:bitcoin', 'native:rootstock', '0.001');
+    const execution = await service.executeTransfer(quote, 0, recipient, sourceAddress);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2000);
+    expect(quote.expiresAt).toBeGreaterThan(Math.floor(Date.now() / 1000));
+    await expect(service.revalidate(execution, quote)).rejects.toThrow('expired');
+    if (field === 'expires_at') expect(() => service.fundingRequest(execution)).toThrow('expired');
+  });
+
+  it.each([{ expires_at: 'invalid' }, { expires_at: '' }, { expires_at: new Date(0).toISOString() }, { status: 'completed' }, { step: 'sign' }])(
+    'rejects unavailable outgoing funding instructions: %j',
+    async (fields) => {
+      const { service, result } = setup();
+      Object.assign(result.deposit_actions![0], fields);
+      const quote = await service.getQuote('native:bitcoin', 'native:rootstock', '0.001');
+      await expect(service.executeTransfer(quote, 0, recipient, sourceAddress)).rejects.toThrow();
+    }
+  );
+
   it('blocks new transfers while preserving prepared funding and interrupted-creation recovery', async () => {
     const { service, storage, api, result } = setup();
     const quote = await service.getQuote('native:bitcoin', 'native:rootstock', '0.001');
@@ -447,6 +520,56 @@ describe('Layerswap funding and recovery', () => {
 });
 
 describe('Layerswap external deposits', () => {
+  it.each([true, false])('resumes previously saved expiry only when it was locally inferred: %s', async (localExpiry) => {
+    const { service, api, storage, result } = setup();
+    result.deposit_actions![0] = { ...result.deposit_actions![0], type: 'manual_transfer', call_data: null };
+    const quote = await service.depositQuote({ network: btc, token: btcToken }, 'native:rootstock', recipient, '0.001');
+    await service.createDeposit(quote, 0, sourceAddress);
+    const key = '@layerz/layerswap/mainnet/0';
+    const records = JSON.parse(await storage.getItem(key));
+    records[0].session.status = 'expired';
+    records[0].response.swap.status = localExpiry ? 'user_transfer_pending' : 'expired';
+    records[0].response.swap.close_date = new Date(Date.now() - 1000).toISOString();
+    records[0].resolvedAt = Math.floor(Date.now() / 1000) - 8 * 86400;
+    await storage.setItem(key, JSON.stringify(records));
+    api.swap.mockRejectedValueOnce(new Error('Offline'));
+    const restarted = new LayerswapTransferService(storage, api as unknown as LayerswapApi);
+    const sessions = await restarted.depositSessions(0);
+    if (localExpiry) {
+      expect(sessions[0]).toMatchObject({ status: 'waiting', needsReview: true });
+      result.swap.status = 'completed';
+      const retry = new LayerswapTransferService(storage, api as unknown as LayerswapApi);
+      expect((await retry.depositSessions(0))[0].status).toBe('completed');
+    } else {
+      expect(sessions).toEqual([]);
+      expect(api.swap).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each(['completed', 'pending_refund'])('keeps locally expired deposits tracked through restart until %s', async (status) => {
+    const { service, api, storage, result } = setup();
+    result.deposit_actions![0] = { ...result.deposit_actions![0], type: 'manual_transfer', call_data: null };
+    result.swap.close_date = new Date(Date.now() + 1000).toISOString();
+    const quote = await service.depositQuote({ network: btc, token: btcToken }, 'native:rootstock', recipient, '0.001');
+    await service.createDeposit(quote, 0, sourceAddress);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2000);
+    expect((await service.depositSessions(0))[0]).toMatchObject({ status: 'waiting', needsReview: true });
+    result.swap.status = status;
+    api.swap.mockClear();
+    const restarted = new LayerswapTransferService(storage, api as unknown as LayerswapApi);
+    expect((await restarted.depositSessions(0))[0]).toMatchObject({ status: layerswapStatus(status), needsReview: false });
+    expect(api.swap).toHaveBeenCalledOnce();
+  });
+
+  it('does not require another fixed-deposit review for display metadata changes', async () => {
+    const { service, result } = setup();
+    result.deposit_actions![0] = { ...result.deposit_actions![0], type: 'manual_transfer', call_data: null };
+    const quote = await service.depositQuote({ network: btc, token: btcToken }, 'native:rootstock', recipient, '0.001');
+    await service.createDeposit(quote, 0, sourceAddress);
+    result.deposit_actions![0].token = { ...btcToken, price_in_usd: '100001', logo: 'updated.svg' };
+    expect((await service.depositSessions(0))[0].needsReview).toBe(false);
+  });
+
   it('tracks and reviews saved incoming deposits after rollout is disabled without creating another swap', async () => {
     const { service, storage, api, result } = setup();
     result.deposit_actions![0] = { ...result.deposit_actions![0], type: 'manual_transfer', call_data: null };
@@ -910,8 +1033,8 @@ describe('Layerswap variable-amount manual deposits', () => {
     if (state === 'funded') fixture.result.swap.transactions = [{ type: 'input', status: 'pending', transaction_hash: 'funding', amount: '0.001', network: btc, token: btcToken }];
     if (state === 'unsupported') fixture.result.deposit_actions![0].type = 'approve';
     const session = (await fixture.service.depositSessions(0))[0];
-    if (state === 'changed' || state === 'unsupported') expect(session.needsReview).toBe(true);
-    else expect(session.status).toBe(state === 'expired' ? 'expired' : 'confirming');
+    if (state === 'changed' || state === 'unsupported' || state === 'expired') expect(session).toMatchObject({ status: 'waiting', needsReview: true });
+    else expect(session.status).toBe('confirming');
   });
 
   it('keeps instructions visible when only display metadata or token prices change', async () => {
@@ -940,5 +1063,84 @@ describe('Layerswap variable-amount manual deposits', () => {
     fixture.api.detailedQuote.mockResolvedValue([{ ...tier, min_amount: '0.5', total_fixed_fee_in_source: '0.0000001' }, tier]);
     const session = await variableDeposit(fixture);
     expect(session.tiers?.map((item) => item.total_fixed_fee_in_source)).toEqual(['0.000001', '0.0000001']);
+  });
+});
+
+describe('Layerswap explorer deposit history', () => {
+  it('restores history without local records and scopes by receiving address, network and token', async () => {
+    const { service, api, storage } = setup();
+    const restored = response();
+    restored.swap.status = 'completed';
+    restored.swap.transactions = [
+      { type: 'output', status: 'completed', transaction_hash: 'payout', amount: '0.00091', to: recipient, network: evm, token: evmToken },
+      {
+        type: 'output',
+        status: 'completed',
+        transaction_hash: 'other-token',
+        amount: '10',
+        to: recipient,
+        network: evm,
+        token: { ...evmToken, contract: '0x2222222222222222222222222222222222222222' },
+      },
+    ];
+    const otherPocket = structuredClone(restored);
+    otherPocket.swap.id = 'another-pocket';
+    otherPocket.swap.destination_address = '0x2222222222222222222222222222222222222222';
+    const otherToken = structuredClone(restored);
+    otherToken.swap.id = 'another-token';
+    otherToken.swap.destination_token = { ...evmToken, contract: '0x2222222222222222222222222222222222222222' };
+    const otherNetwork = structuredClone(restored);
+    otherNetwork.swap.id = 'another-network';
+    otherNetwork.swap.destination_network = { ...evm, name: 'ETHEREUM_MAINNET', chain_id: '1' };
+    const explorer = vi.fn(async () => [restored, otherPocket, otherToken, otherNetwork, restored]);
+    Object.assign(api, { explorer });
+    const history = await service.depositHistory(2, 'native:rootstock', recipient.toUpperCase().replace('0X', '0x'));
+    expect(explorer).toHaveBeenCalledWith(recipient.toUpperCase().replace('0X', '0x'));
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({ id: 'swap-1', accountNumber: 2, status: 'completed', settledAmount: '0.00091', historyOnly: true, actions: [] });
+    expect(await storage.getItem('@layerz/layerswap/mainnet/2')).toBe('');
+  });
+
+  it('does not treat explorer-only waiting deposits as payment instructions', async () => {
+    const { service, api } = setup();
+    Object.assign(api, { explorer: vi.fn(async () => [response()]) });
+    const [session] = await service.depositHistory(0, 'native:rootstock', recipient);
+    expect(session).toMatchObject({ status: 'waiting', historyOnly: true, actions: [] });
+    expect(api.create).not.toHaveBeenCalled();
+    expect(api.actions).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('keeps validated local payment instructions reachable when indexed=%s', async (indexed) => {
+    const fixture = variableSetup();
+    const original = await variableDeposit(fixture);
+    Object.assign(fixture.api, { explorer: vi.fn(async () => (indexed ? [structuredClone(fixture.result)] : [])) });
+    const history = await fixture.service.depositHistory(0, 'native:rootstock', recipient);
+    expect(history).toHaveLength(1);
+    expect(history[0].id).toBe(original.id);
+    expect(history[0].historyOnly).toBeFalsy();
+    expect(history[0].actions).toEqual(original.actions);
+    expect(fixture.api.createDeposit).toHaveBeenCalledOnce();
+  });
+
+  it('does not reuse local payment instructions when the explorer source differs', async () => {
+    const fixture = variableSetup();
+    await variableDeposit(fixture);
+    const changed = structuredClone(fixture.result);
+    changed.swap.source_network = evm;
+    changed.swap.source_token = evmToken;
+    Object.assign(fixture.api, { explorer: vi.fn(async () => [changed]) });
+    const [session] = await fixture.service.depositHistory(0, 'native:rootstock', recipient);
+    expect(session.historyOnly).toBe(true);
+    expect(session.actions).toEqual([]);
+  });
+
+  it('surfaces explorer failures instead of presenting an empty history', async () => {
+    const { service, api } = setup();
+    Object.assign(api, {
+      explorer: vi.fn(async () => {
+        throw new Error('Explorer unavailable');
+      }),
+    });
+    await expect(service.depositHistory(0, 'native:rootstock', recipient)).rejects.toThrow('Explorer unavailable');
   });
 });

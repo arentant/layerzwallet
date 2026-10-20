@@ -92,6 +92,8 @@ export interface LayerswapSwapResponse {
     close_date?: string | null;
     destination_address: string;
     source_address?: string | null;
+    requested_amount?: LayerswapDecimal;
+    use_deposit_address?: boolean;
     source_network: LayerswapNetwork;
     source_token: LayerswapToken;
     destination_network: LayerswapNetwork;
@@ -243,6 +245,13 @@ export class LayerswapApi {
         use_unlimited_approve: false,
       }
     );
+  }
+
+  async explorer(searchParam: string): Promise<LayerswapSwapResponse[]> {
+    if (!searchParam.trim()) throw new Error('A wallet address is required to fetch deposit history.');
+    const rows = await this.request<LayerswapSwapResponse[]>(`/explorer/${encodeURIComponent(searchParam)}`);
+    if (!Array.isArray(rows)) throw new LayerswapApiError('Layerswap returned invalid explorer history', 200);
+    return rows;
   }
 
   swap(id: string): Promise<LayerswapSwapResponse> {

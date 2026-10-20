@@ -99,6 +99,16 @@ describe('Layerswap API transport', () => {
     expect(await api.list('recipient')).toEqual([{ id: 'recovered', metadata: { reference_id: 'ref' } }]);
   });
 
+  it('fetches explorer history using the encoded wallet address as the path search parameter', async () => {
+    const fetcher = vi.fn(async () => new Response('{"data":[{"swap":{"id":"restored"},"quote":{"receive_amount":0.123456789123456789}}]}'));
+    const api = new LayerswapApi('test-key', fetcher as typeof fetch);
+    const rows = await api.explorer('wallet/address?query#fragment');
+    expect((fetcher.mock.calls[0] as unknown as [string])[0]).toBe('https://api.layerswap.io/api/v2/explorer/wallet%2Faddress%3Fquery%23fragment');
+    expect(rows[0].quote?.receive_amount).toBe('0.123456789123456789');
+    await expect(api.explorer('')).rejects.toThrow('wallet address');
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it('times out requests and leaves swap creation unretried', async () => {
     vi.useFakeTimers();
     try {

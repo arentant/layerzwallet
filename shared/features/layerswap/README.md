@@ -33,6 +33,8 @@ Selecting a source token creates or reopens its route session under a cross-wind
 
 Definitive creation rejections require a new quote and are excluded from recovery. Ambiguous journals are reconciled immediately, then unsuccessful recovery backs off from 20 seconds up to one hour, respecting `Retry-After` and persisting the cooldown across restarts. No recovery repeats the creation POST. Resolved entries are retained for seven days, with at most 100 per pocket; active transfers and ambiguous journals are preserved.
 
+Receive history queries `GET /api/v2/explorer/{searchParam}` with the selected pocket’s receiving address as the encoded path parameter, refreshing every 10 seconds. Results are filtered to that address and the selected destination network/token, so history also works after restoring the wallet on another device. Explorer-only deposits expose tracking and transaction details; payment instructions remain limited to locally validated preparations. Newly created pending deposits remain visible locally while explorer indexing catches up.
+
 `pending_refund` remains active until `refunded`. API failures back off polling while retaining the record. MCP quote selection excludes Layerswap until its execution tools gain deposit-action support.
 
 ## Validation and release

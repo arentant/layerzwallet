@@ -482,7 +482,7 @@ export const transferControls: TransferControls = {
       ))}
     </Select>
   ),
-  ConfirmButton: ({ onClick, ...props }) => <HodlButton {...props} onHold={onClick} />,
+  ConfirmButton: Button,
 };
 
 // Card Component

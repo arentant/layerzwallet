@@ -32,7 +32,8 @@ test('desktop Layerswap quotes and deposits survive restart without signing', as
     const request = route.request();
     const path = new URL(request.url()).pathname;
     let data: unknown;
-    if (path.endsWith('/networks') || path.endsWith('/sources')) data = [btc, rootstock];
+    if (path.includes('/explorer/')) data = created ? [created] : [];
+    else if (path.endsWith('/networks') || path.endsWith('/sources')) data = [btc, rootstock];
     else if (path.endsWith('/limits')) data = { min_amount: '0.0001', max_amount: '1' };
     else if (path.endsWith('/detailed_quote')) data = [tier];
     else if (path.endsWith('/quote')) data = { quote };
@@ -142,6 +143,10 @@ test('desktop Layerswap quotes and deposits survive restart without signing', as
   await page.screenshot({ path: test.info().outputPath('receive-methods.png') });
   await page.getByRole('button', { name: 'From the same network', exact: true }).click();
   await expect(page.getByTestId('copy-to-clipboard')).toBeVisible();
+  await page.goto(`${desktopUrl}/#/receive?asset=token:rootstock:usdt&direct=1`);
+  await expect(page.getByText('USDT on Rootstock', { exact: true })).toBeVisible();
+  await expect(page.getByText('Pocket 1', { exact: true })).toBeVisible();
+  await page.goto(`${desktopUrl}/#/receive?network=rootstock&direct=1`);
   await page.getByRole('button', { name: 'Go back', exact: true }).click();
   await page.getByRole('button', { name: 'From another network', exact: true }).click();
   await page.getByLabel('Search networks').fill('missing network');
@@ -177,6 +182,11 @@ test('desktop Layerswap quotes and deposits survive restart without signing', as
   completed.transactions = [{ type: 'output', status: 'completed', amount: '0.00091', network: rootstock, token: rbtcToken, transaction_hash: 'mock-payout' }];
   await expect(page.getByLabel('Deposit instructions')).toContainText('Received 0.00091 RBTC', { timeout: 30_000 });
   await expect(page.getByAltText('Deposit address QR code')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.goto(`${desktopUrl}/#/receive?network=rootstock`);
+  await expect(page.getByRole('heading', { name: 'Recent deposits' })).toBeVisible();
+  await page.getByRole('button', { name: /BTC · Bitcoin · Completed/ }).click();
+  await expect(page.getByLabel('Deposit instructions')).toContainText('Received 0.00091 RBTC');
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.getByRole('button', { name: 'Back', exact: true }).click();

@@ -18,13 +18,20 @@ function getLayerswapService(manager: TransferServiceManager) {
   return provider instanceof LayerswapTransferService ? provider : undefined;
 }
 
-export function useLayerswapDepositSessions(manager: TransferServiceManager, account: number) {
+export function useLayerswapDepositSessions(manager: TransferServiceManager, background: IBackgroundCaller, destination: AssetId | undefined, account: number) {
   const service = getLayerswapService(manager);
-  return useSWR(service ? ['layerswap-deposits', account] : null, () => service!.depositSessions(account), { refreshInterval: 10_000, revalidateOnFocus: true });
+  return useSWR(
+    service && destination && isBitcoinOrEvmMainnetAsset(destination) ? ['layerswap-explorer-deposits', destination, account] : null,
+    async () => {
+      const address = await background.getAddress(getAssetInfo(destination!).network, account);
+      return service!.depositHistory(account, destination!, address);
+    },
+    { refreshInterval: 10_000, revalidateOnFocus: true }
+  );
 }
 
-export function useLayerswapDepositAvailability(manager: TransferServiceManager, destination: AssetId | undefined, account: number) {
-  const history = useLayerswapDepositSessions(manager, account);
+export function useLayerswapDepositAvailability(manager: TransferServiceManager, destination: AssetId | undefined, account: number, background: IBackgroundCaller) {
+  const history = useLayerswapDepositSessions(manager, background, destination, account);
   return !!destination && isBitcoinOrEvmMainnetAsset(destination) && (getLayerswapService(manager)?.newTransfersEnabled || !!history.data?.some((session) => session.destinationAsset === destination));
 }
 
@@ -48,7 +55,7 @@ export function useLayerswapDeposit(manager: TransferServiceManager, background:
     },
     { refreshInterval: 60_000 }
   );
-  const history = useLayerswapDepositSessions(manager, account);
+  const history = useLayerswapDepositSessions(manager, background, destination, account);
 
   const reset = () => {
     generation.current++;
@@ -103,9 +110,10 @@ export function useLayerswapDeposit(manager: TransferServiceManager, background:
       if (!service || next.accountNumber !== account || next.destinationAsset !== destination) throw new Error('This deposit belongs to another pocket or asset.');
       setChain(next.source.network.name);
       setStage('instructions');
-      return next.needsReview && next.amountMode !== 'variable' ? { quote: await service.preparedDepositQuote(next), legacySession: next } : { session: next };
+      return !next.historyOnly && next.needsReview && next.amountMode !== 'variable' ? { quote: await service.preparedDepositQuote(next), legacySession: next } : { session: next };
     });
   const selectToken = (source: LayerswapSource) => {
+    if (working.current) return;
     selectedSource.current = source;
     setStage('instructions');
     void run(async () => {
@@ -165,7 +173,7 @@ export function useLayerswapDeposit(manager: TransferServiceManager, background:
     error:
       error ||
       (catalog.error ? (catalog.data ? 'Could not refresh networks. You can still choose from the available networks below.' : 'Could not load deposit networks. Please try again.') : '') ||
-      (stage === 'method' && history.error ? 'Could not update pending deposits. Please try again.' : ''),
+      (stage === 'method' && history.error ? 'Could not load deposit history from Layerswap. Please try again.' : ''),
     busy,
     quote: review.quote,
     session,

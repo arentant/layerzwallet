@@ -323,8 +323,12 @@ export function DepositForm({
     if (backRef) backRef.current = flow.stage === 'method' ? onClose : back;
   });
   const summaryRows = session?.tiers ? depositSummaryRows(session.tiers, session.source.token.symbol) : [];
-  const pending = flow.sessions.filter((item) => item.destinationAsset === destination && isActiveStatus(item.status));
-  const fundingVisible = session?.status === 'waiting' && !session.needsReview;
+  const deposits = flow.sessions.filter((item) => item.destinationAsset === destination);
+  const depositGroups = [
+    { title: 'Pending deposits', items: deposits.filter((item) => isActiveStatus(item.status)) },
+    { title: 'Recent deposits', items: deposits.filter((item) => !isActiveStatus(item.status)) },
+  ];
+  const fundingVisible = session?.status === 'waiting' && !session.needsReview && !session.historyOnly;
   const title = flow.stage === 'method' ? 'Choose a funding method' : flow.stage === 'chain' ? 'Select network' : flow.stage === 'token' ? 'Select token' : 'Deposit instructions';
   return (
     <section aria-label="Receive funding" className="receive-flow">
@@ -484,7 +488,8 @@ export function DepositForm({
             <span className="receive-asset-icon">{session.source.token.logo ? <img src={session.source.token.logo} alt="" /> : session.source.token.symbol.charAt(0)}</span>
             <div className="receive-option-copy">
               <strong>
-                Send {session.amountMode === 'variable' ? '' : `exactly ${session.amount} `}
+                {session.historyOnly ? 'Deposit ' : 'Send '}
+                {session.amountMode === 'variable' ? '' : `exactly ${session.amount} `}
                 {session.source.token.symbol} on {session.source.network.display_name}.
               </strong>
               <span>Arrives as {info?.ticker} in your pocket</span>
@@ -523,9 +528,11 @@ export function DepositForm({
                   {session.status === 'completed' ? icons.check : session.needsReview ? icons.alert : icons.clock}
                   <strong>{session.settledAmount ? `Received ${session.settledAmount} ${info?.ticker}` : getStatusLabel(session.status)}</strong>
                   <span>
-                    {session.needsReview
-                      ? 'Funding instructions changed or require review. Do not send another payment. Check tracking for help.'
-                      : 'Follow the transfer status before sending another payment.'}
+                    {session.historyOnly
+                      ? 'View this deposit on Layerswap for details and support.'
+                      : session.needsReview
+                        ? 'Funding instructions changed or require review. Do not send another payment. Check tracking for help.'
+                        : 'Follow the transfer status before sending another payment.'}
                   </span>
                 </div>
               )}
@@ -641,34 +648,38 @@ export function DepositForm({
           <p className="receive-footnote">Your sending wallet or exchange may charge a separate withdrawal or network fee.</p>
         </section>
       ) : null}
-      {flow.stage === 'method' && pending.length ? (
-        <SectionContainer title="Pending deposits" className="receive-section" contentClassName="receive-options">
-          {pending.map((item) => (
-            <Button
-              className="receive-choice"
-              key={item.id}
-              aria-label={`${item.amountMode === 'variable' ? '' : item.amount + ' '}${item.source.token.symbol} · ${item.source.network.display_name} · ${item.needsReview ? 'Review updated terms' : getStatusLabel(item.status)}`}
-              disabled={flow.busy}
-              onClick={() => {
-                void flow.open(item);
-              }}
-            >
-              <div className="receive-option-content">
-                <span className="receive-method-icon">{icons.history}</span>
-                <span className="receive-option-copy">
-                  <strong>
-                    {item.amountMode === 'variable' ? '' : item.amount + ' '}
-                    {item.source.token.symbol}
-                  </strong>
-                  <span>{item.source.network.display_name}</span>
-                </span>
-                <span className="receive-saved-status">{item.needsReview ? 'Review updated terms' : getStatusLabel(item.status)}</span>
-                {icons.chevron}
-              </div>
-            </Button>
-          ))}
-        </SectionContainer>
-      ) : null}
+      {flow.stage === 'method'
+        ? depositGroups
+            .filter((group) => group.items.length)
+            .map((group) => (
+              <SectionContainer key={group.title} title={group.title} className="receive-section" contentClassName="receive-options">
+                {group.items.map((item) => (
+                  <Button
+                    className="receive-choice"
+                    key={item.id}
+                    aria-label={`${item.amountMode === 'variable' ? '' : item.amount + ' '}${item.source.token.symbol} · ${item.source.network.display_name} · ${item.needsReview ? 'Review updated terms' : getStatusLabel(item.status)}`}
+                    disabled={flow.busy}
+                    onClick={() => {
+                      void flow.open(item);
+                    }}
+                  >
+                    <div className="receive-option-content">
+                      <span className="receive-method-icon">{icons.history}</span>
+                      <span className="receive-option-copy">
+                        <strong>
+                          {item.amountMode === 'variable' ? '' : item.amount + ' '}
+                          {item.source.token.symbol}
+                        </strong>
+                        <span>{item.source.network.display_name}</span>
+                      </span>
+                      <span className="receive-saved-status">{item.needsReview ? 'Review updated terms' : getStatusLabel(item.status)}</span>
+                      {icons.chevron}
+                    </div>
+                  </Button>
+                ))}
+              </SectionContainer>
+            ))
+        : null}
     </section>
   );
 }

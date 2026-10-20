@@ -21,12 +21,14 @@ export default function AssetPicker({
   onSelect,
   onScroll,
   bottomInset = 0,
+  disabled = false,
   wrapList = (list) => list,
 }: {
   items: AssetPickerItem[];
   onSelect: (id: string) => void;
   onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   bottomInset?: number;
+  disabled?: boolean;
   wrapList?: (list: React.ReactElement) => React.ReactNode;
 }) {
   const [searchText, setSearchText] = useState('');
@@ -56,7 +58,15 @@ export default function AssetPicker({
           data={filtered}
           keyExtractor={(item) => item.id}
           renderItem={({ item, index }) => (
-            <AssetListItem asset={item.asset} display={item} onPress={() => onSelect(item.id)} isFirst={index === 0} isLast={index === filtered.length - 1} testID={`TransferAsset-${item.id}`} />
+            <AssetListItem
+              asset={item.asset}
+              display={item}
+              disabled={disabled}
+              onPress={() => onSelect(item.id)}
+              isFirst={index === 0}
+              isLast={index === filtered.length - 1}
+              testID={`TransferAsset-${item.id}`}
+            />
           )}
           contentContainerStyle={[styles.listContent, { paddingBottom: 40 + bottomInset }]}
           ItemSeparatorComponent={() => <View style={styles.separator} />}

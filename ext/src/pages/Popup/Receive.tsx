@@ -353,6 +353,10 @@ const Receive: React.FC = () => {
         </a>
       ) : null}
 
+      <div style={{ textAlign: 'center', margin: '16px 0' }}>
+        <strong>{asset ? `${getAssetInfo(asset).ticker} on ${getAssetInfo(asset).networkDisplayName}` : `${searchParams.get('ticker') || 'Token'} on ${network}`}</strong>
+        <div>Pocket {accountNumber + 1}</div>
+      </div>
       <AddressBubble address={address} showCopyButton={true} />
 
       <style>
