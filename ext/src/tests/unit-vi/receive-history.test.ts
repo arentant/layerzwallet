@@ -63,7 +63,7 @@ describe('Receive explorer history presentation', () => {
     const { html, instructions } = render('instructions', [session]);
     expect(instructions).not.toHaveBeenCalled();
     expect(html).toContain('View this deposit on Layerswap for details and support.');
-    expect(html).toContain('swapId=restored');
+    expect(html).toContain('href="https://layerswap.io/explorer"');
     expect(html).not.toContain('Share deposit details');
   });
 

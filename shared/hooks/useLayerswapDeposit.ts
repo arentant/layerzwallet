@@ -142,12 +142,17 @@ export function useLayerswapDeposit(manager: TransferServiceManager, background:
           : !catalog.data?.sources.length
             ? 'No live route supports this destination.'
             : '';
+  const sameNetworkOnly = !service?.newTransfersEnabled || !destination || !isBitcoinOrEvmMainnetAsset(destination) || catalog.data?.sources.length === 0;
+  useLayoutEffect(() => {
+    if (stage === 'method' && sameNetworkOnly) setStage('direct');
+  }, [stage, sameNetworkOnly]);
   const back = () => {
     reset();
     setStage(stage === 'instructions' ? 'token' : stage === 'token' ? 'chain' : 'method');
   };
   return {
-    stage,
+    stage: stage === 'method' && sameNetworkOnly ? 'direct' : stage,
+    sameNetworkOnly,
     chain,
     setStage,
     selectChain: (name: string) => {

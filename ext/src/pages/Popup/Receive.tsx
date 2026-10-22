@@ -39,6 +39,7 @@ const Receive: React.FC = () => {
   const [searchParams] = useSearchParams();
   const [address, setAddress] = useState<string>('');
   const [externalDeposit, setExternalDeposit] = useState(true);
+  const [skipReceiveMethod, setSkipReceiveMethod] = useState(false);
   const { network: contextNetwork } = useContext(NetworkContext);
   const explicitAsset = toAssetId(searchParams.get('asset'));
   const network = explicitAsset ? getAssetInfo(explicitAsset).network : ((searchParams.get('network') || contextNetwork) as Networks);
@@ -47,10 +48,15 @@ const Receive: React.FC = () => {
   const asset = explicitAsset || (tokenId ? getReceivingTokenAsset(network, tokenId) : toAssetId(`native:${network}`));
   useEffect(() => {
     setExternalDeposit(searchParams.get('direct') !== '1');
+    setSkipReceiveMethod(searchParams.get('direct') === '1');
     setAddress('');
     setOldBalance('');
   }, [network, accountNumber, asset, searchParams]);
-  const directReceive = () => setExternalDeposit(false);
+  const directReceive = (skipMethod = false) => {
+    setSkipReceiveMethod(skipMethod);
+    setExternalDeposit(false);
+  };
+  const backFromDirect = () => (skipReceiveMethod ? navigate('/') : setExternalDeposit(true));
   const [imgSrc, setImgSrc] = useState('');
   const [oldBalance, setOldBalance] = useState<StringNumber>('');
   const { balance } = useBalance(network, accountNumber, BackgroundCaller);
@@ -203,7 +209,7 @@ const Receive: React.FC = () => {
     const choices = network === NETWORK_LIGHTNING ? [NETWORK_SPARK, NETWORK_ARK] : [NETWORK_ROOTSTOCK, NETWORK_LIQUID, NETWORK_SPARK];
     return (
       <div style={{ display: 'grid', gap: 12 }}>
-        <WideButton onClick={() => setExternalDeposit(true)}>Back</WideButton>
+        <WideButton onClick={backFromDirect}>Back</WideButton>
         <ThemedText>Choose the receiving layer</ThemedText>
         {choices.map((target) => (
           <WideButton
@@ -303,7 +309,7 @@ const Receive: React.FC = () => {
 
   return (
     <div style={{ position: 'relative' }}>
-      <WideButton onClick={() => setExternalDeposit(true)}>Back</WideButton>
+      <WideButton onClick={backFromDirect}>Back</WideButton>
       <ThemedText type="headline">Receive on {network.charAt(0).toUpperCase() + network.slice(1)}</ThemedText>
       <div
         style={{

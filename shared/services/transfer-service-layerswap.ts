@@ -726,7 +726,9 @@ export class LayerswapTransferService implements ITransferService, RecoverableTr
     }
     this.depositTargets.set(destination, target);
     const sources = await this.api.sources(target.network.name, tokenId(target.token), true);
-    return sources.filter((network) => !/testnet|sepolia|signet|mutiny|regtest/i.test(network.name)).flatMap((network) => network.tokens.filter(tokenActive).map((token) => ({ network, token })));
+    return sources
+      .filter((network) => network.deposit_methods?.includes('deposit_address') && !/testnet|sepolia|signet|mutiny|regtest/i.test(network.name))
+      .flatMap((network) => network.tokens.filter(tokenActive).map((token) => ({ network, token })));
   }
 
   private async manualRoute(source: LayerswapSource, destination: AssetId, destinationAddress: string): Promise<LayerswapRoute> {

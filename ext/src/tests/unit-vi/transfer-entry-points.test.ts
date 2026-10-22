@@ -76,6 +76,35 @@ describe('saved transfer entry points', () => {
   });
 });
 
+describe('Receive method selection', () => {
+  it.each([
+    { name: 'unsupported asset', destination: 'native:spark', enabled: true, sources: true, loading: false, failed: false, expectedStage: 'direct' },
+    { name: 'disabled deposits', destination: 'native:bitcoin', enabled: false, sources: true, loading: false, failed: false, expectedStage: 'direct' },
+    { name: 'no available routes', destination: 'native:bitcoin', enabled: true, sources: false, loading: false, failed: false, expectedStage: 'direct' },
+    { name: 'available routes', destination: 'native:bitcoin', enabled: true, sources: true, loading: false, failed: false, expectedStage: 'method' },
+    { name: 'pending discovery', destination: 'native:bitcoin', enabled: true, sources: false, loading: true, failed: false, expectedStage: 'method' },
+    { name: 'failed discovery', destination: 'native:bitcoin', enabled: true, sources: false, loading: false, failed: true, expectedStage: 'method' },
+    { name: 'cached routes after failure', destination: 'native:bitcoin', enabled: true, sources: true, loading: false, failed: true, expectedStage: 'method' },
+  ] as const)('opens $expectedStage for $name', ({ destination, enabled, sources, loading, failed, expectedStage }) => {
+    const service = new LayerswapTransferService({ getItem: async () => '', setItem: async () => {} }, new LayerswapApi(''), enabled);
+    const availableSources = [{ network: { name: 'ETHEREUM_MAINNET', display_name: 'Ethereum', type: 'evm', tokens: [] }, token: { symbol: 'ETH', decimals: 18 } }];
+    vi.mocked(useSWR).mockImplementation((key) =>
+      Array.isArray(key) && key[0] === 'layerswap-deposit-sources'
+        ? {
+            data: !sources && (loading || failed) ? undefined : { sources: sources ? availableSources : [], address: 'recipient' },
+            error: failed ? new Error('Discovery failed') : undefined,
+            isLoading: loading,
+            isValidating: loading,
+            mutate: vi.fn(),
+          }
+        : { data: [], error: undefined, isLoading: false, isValidating: false, mutate: vi.fn() }
+    );
+    const flow = renderHookValue(() => useLayerswapDeposit(new TransferServiceManager([service]), {} as Parameters<typeof useLayerswapDeposit>[1], destination, 0));
+    expect(flow.stage).toBe(expectedStage);
+    expect(flow.sameNetworkOnly).toBe(expectedStage === 'direct');
+  });
+});
+
 describe('Receive network discovery errors', () => {
   it.each([true, false])('keeps cached choices usable=%s and retries discovery', (cached) => {
     const service = new LayerswapTransferService({ getItem: async () => '', setItem: async () => {} }, new LayerswapApi(''), true);

@@ -17,8 +17,16 @@ import { TransferServiceManager } from '../../services/transfer-service-manager'
 
 const btcToken = { symbol: 'BTC', asset: 'BTC', contract: 'bitcoin', decimals: 8 };
 const evmToken = { symbol: 'RBTC', asset: 'RBTC', contract: '0x0000000000000000000000000000000000000000', decimals: 18 };
-const btc: LayerswapNetwork = { name: 'BITCOIN_MAINNET', display_name: 'Bitcoin', type: 'bitcoin', tokens: [btcToken], token: btcToken };
-const evm: LayerswapNetwork = { name: 'ROOTSTOCK_MAINNET', display_name: 'Rootstock', type: 'evm', chain_id: '30', tokens: [evmToken], token: evmToken };
+const btc: LayerswapNetwork = { name: 'BITCOIN_MAINNET', display_name: 'Bitcoin', type: 'bitcoin', tokens: [btcToken], token: btcToken, deposit_methods: ['deposit_address', 'wallet'] };
+const evm: LayerswapNetwork = {
+  name: 'ROOTSTOCK_MAINNET',
+  display_name: 'Rootstock',
+  type: 'evm',
+  chain_id: '30',
+  tokens: [evmToken],
+  token: evmToken,
+  deposit_methods: ['deposit_address', 'wallet'],
+};
 const recipient = '0x1111111111111111111111111111111111111111';
 const sourceAddress = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
 const quoteResponse = { requested_amount: '0.001', receive_amount: '0.00098', min_receive_amount: '0.00097', total_fee: '0.00001', slippage: '0.01', avg_completion_time: '00:02:30' };
@@ -928,8 +936,15 @@ describe('Layerswap variable-amount manual deposits', () => {
 
   it('discovers external Solana and Tron sources without adding signing eligibility', async () => {
     const fixture = variableSetup();
-    const solana: LayerswapNetwork = { name: 'SOLANA_MAINNET', type: 'solana', display_name: 'Solana', logo: 'solana.svg', tokens: [{ symbol: 'SOL', decimals: 9, logo: 'sol.svg' }] };
-    const tron: LayerswapNetwork = { name: 'TRON_MAINNET', type: 'tron', display_name: 'Tron', tokens: [{ symbol: 'TRX', decimals: 6 }] };
+    const solana: LayerswapNetwork = {
+      name: 'SOLANA_MAINNET',
+      type: 'solana',
+      display_name: 'Solana',
+      logo: 'solana.svg',
+      tokens: [{ symbol: 'SOL', decimals: 9, logo: 'sol.svg' }],
+      deposit_methods: ['deposit_address'],
+    };
+    const tron: LayerswapNetwork = { name: 'TRON_MAINNET', type: 'tron', display_name: 'Tron', tokens: [{ symbol: 'TRX', decimals: 6 }], deposit_methods: ['deposit_address'] };
     fixture.api.sources.mockImplementation(async (_network, _token, manual) => {
       if (!manual) throw new Error('Outgoing discovery must not run');
       return [solana, tron, { ...solana, name: 'SOLANA_TESTNET' }];
@@ -940,13 +955,27 @@ describe('Layerswap variable-amount manual deposits', () => {
     expect(fixture.service.getSupportedPairs()).toEqual([]);
   });
 
+  it.each([{ depositMethods: ['wallet'] }, { depositMethods: [] }, { depositMethods: undefined }])(
+    'excludes sources without deposit-address support ($depositMethods) and rejects their creation',
+    async ({ depositMethods }) => {
+      const fixture = variableSetup();
+      const token = { symbol: 'STRK', decimals: 18 };
+      const network: LayerswapNetwork = { name: 'STARKNET_MAINNET', display_name: 'Starknet', type: 'starknet', tokens: [token], deposit_methods: depositMethods };
+      fixture.api.sources.mockResolvedValue([btc, network]);
+      expect((await fixture.service.depositSources('native:rootstock')).map((source) => source.network.name)).toEqual(['BITCOIN_MAINNET']);
+      await expect(fixture.service.createVariableDeposit({ network, token }, 'native:rootstock', recipient, 0)).rejects.toThrow('This deposit route is unavailable');
+      expect(fixture.api.detailedQuote).not.toHaveBeenCalled();
+      expect(fixture.api.createDeposit).not.toHaveBeenCalled();
+    }
+  );
+
   it.each([
     ['solana', 'SOLANA_MAINNET', 'SOL', '11111111111111111111111111111111'],
     ['tron', 'TRON_MAINNET', 'TRX', 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb'],
   ])('creates manual deposits from external %s without a Layerz wallet', async (type, name, symbol, address) => {
     const fixture = variableSetup();
     const token = { symbol, asset: symbol, decimals: 9 };
-    const network: LayerswapNetwork = { name, display_name: type, type, tokens: [token] };
+    const network: LayerswapNetwork = { name, display_name: type, type, tokens: [token], deposit_methods: ['deposit_address'] };
     fixture.api.sources.mockResolvedValue([network]);
     fixture.result.swap.source_network = network;
     fixture.result.swap.source_token = token;

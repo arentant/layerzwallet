@@ -60,15 +60,18 @@ function ReceiveFlow({ network, asset, accountNumber, direct }: { network: Netwo
   useEffect(() => {
     if (direct) setReceiveStage('direct');
   }, [direct, setReceiveStage]);
+  useEffect(() => {
+    if (receiveStage === 'direct' && network === NETWORK_LIGHTNING) router.replace('/ReceiveOnLightningAddress');
+  }, [receiveStage, network, router]);
   useFocusEffect(
     useCallback(() => {
       const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-        if (receiveStage === 'method') return false;
+        if (receiveStage === 'method' || (receiveStage === 'direct' && (flow.sameNetworkOnly || direct))) return false;
         receiveBack();
         return true;
       });
       return () => subscription.remove();
-    }, [receiveStage, receiveBack])
+    }, [receiveStage, receiveBack, flow.sameNetworkOnly, direct])
   );
   const [address, setAddress] = useState('');
   const [isLoading, setIsLoading] = useState(true);
@@ -311,6 +314,8 @@ function ReceiveFlow({ network, asset, accountNumber, direct }: { network: Netwo
       </View>
     </View>
   );
+  const backFromDirect = () => (flow.sameNetworkOnly || direct ? router.back() : flow.setStage('method'));
+  if (flow.stage === 'direct' && network === NETWORK_LIGHTNING) return null;
   if (flow.stage !== 'direct') {
     const title = flow.stage === 'method' ? 'Receive' : flow.stage === 'chain' ? 'Select network' : flow.stage === 'token' ? 'Select token' : 'Deposit instructions';
     const back = () => (flow.stage === 'method' ? router.back() : flow.back());
@@ -411,7 +416,7 @@ function ReceiveFlow({ network, asset, accountNumber, direct }: { network: Netwo
     return (
       <RadialGradientScreen network={network}>
         <Stack.Screen options={{ headerShown: false }} />
-        <ScreenHeader title="Layer to receive" onBackPress={() => flow.setStage('method')} />
+        <ScreenHeader title="Layer to receive" onBackPress={backFromDirect} />
         <View style={{ padding: 16, gap: 12 }}>
           {[NETWORK_ROOTSTOCK, NETWORK_LIQUID, NETWORK_SPARK].map((target) => (
             <Button
@@ -434,7 +439,7 @@ function ReceiveFlow({ network, asset, accountNumber, direct }: { network: Netwo
       <RadialGradientScreen network={network}>
         <Stack.Screen options={{ headerShown: false }} />
 
-        <ScreenHeader title={`Receive on ${capitalizeFirstLetter(network)}`} onBackPress={() => flow.setStage('method')} />
+        <ScreenHeader title={`Receive on ${capitalizeFirstLetter(network)}`} onBackPress={backFromDirect} />
         {destinationSummary}
 
         <ScrollView contentContainerStyle={styles.scrollContent}>
@@ -457,7 +462,7 @@ function ReceiveFlow({ network, asset, accountNumber, direct }: { network: Netwo
       <RadialGradientScreen network={network}>
         <Stack.Screen options={{ headerShown: false }} />
 
-        <ScreenHeader title={`Receive on ${capitalizeFirstLetter(network)}`} onBackPress={() => flow.setStage('method')} />
+        <ScreenHeader title={`Receive on ${capitalizeFirstLetter(network)}`} onBackPress={backFromDirect} />
         {destinationSummary}
 
         <ScrollView contentContainerStyle={styles.scrollContent}>
@@ -475,7 +480,7 @@ function ReceiveFlow({ network, asset, accountNumber, direct }: { network: Netwo
     <RadialGradientScreen network={network}>
       <Stack.Screen options={{ headerShown: false }} />
 
-      <ScreenHeader title={`Receive on ${capitalizeFirstLetter(network)}`} onBackPress={() => flow.setStage('method')} />
+      <ScreenHeader title={`Receive on ${capitalizeFirstLetter(network)}`} onBackPress={backFromDirect} />
       {destinationSummary}
 
       <ScrollView contentContainerStyle={styles.scrollContent}>
@@ -564,7 +569,7 @@ function IncomingDepositForm({
   const [showTransactions, setShowTransactions] = useState(false);
   const session = flow.session;
   const info = asset ? getAssetInfo(asset) : undefined;
-  const deposits = flow.sessions.filter((item) => item.destinationAsset === asset);
+  const deposits = flow.sessions.filter((item) => item.destinationAsset === asset && item.status !== 'expired');
   const depositGroups = [
     { title: 'Pending deposits', items: deposits.filter((item) => isActiveStatus(item.status)) },
     { title: 'Recent deposits', items: deposits.filter((item) => !isActiveStatus(item.status)) },
@@ -781,12 +786,7 @@ function IncomingDepositForm({
                 : null}
             </View>
           ) : null}
-          <Button
-            title="Track deposit"
-            accessibilityLabel="Track deposit or get help from Layerswap"
-            variant="secondary"
-            onPress={() => void Linking.openURL(`https://layerswap.io/app?swapId=${encodeURIComponent(session.id)}`)}
-          />
+          <Button title="Track deposit" accessibilityLabel="Track deposit or get help from Layerswap" variant="secondary" onPress={() => void Linking.openURL('https://layerswap.io/explorer')} />
           <Button title="Done" variant="high" onPress={onClose} />
           <ThemedText style={styles.depositFootnote}>Your wallet or exchange may charge a separate network or withdrawal fee.</ThemedText>
         </View>

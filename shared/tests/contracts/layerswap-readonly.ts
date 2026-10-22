@@ -39,7 +39,7 @@ async function main() {
         const token = destination.tokens.find((candidate) => active(candidate) && nativeToken(candidate) && (!info || Number(candidate.decimals) === info.decimals));
         if (!token) continue;
         const sources = (await api.sources(destination.name, tokenId(token), manual)).filter((network) =>
-          manual ? testnet || !/testnet|sepolia|signet|mutiny|regtest/i.test(network.name) : eligible(network)
+          manual ? network.deposit_methods?.includes('deposit_address') && (testnet || !/testnet|sepolia|signet|mutiny|regtest/i.test(network.name)) : eligible(network)
         );
         const source = sources.find(
           (network) => network.name !== destination.name && (manual || testnet || walletNetwork(network)) && network.tokens.some((candidate) => active(candidate) && (manual || nativeToken(candidate)))

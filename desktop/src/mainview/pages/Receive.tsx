@@ -49,6 +49,7 @@ const Receive: React.FC = () => {
   const [searchParams] = useSearchParams();
   const [address, setAddress] = useState<string>('');
   const [externalDeposit, setExternalDeposit] = useState(true);
+  const [skipReceiveMethod, setSkipReceiveMethod] = useState(false);
   const { network: networkFromContext } = useContext(NetworkContext);
   const networkParam = searchParams.get('network');
   const explicitAsset = toAssetId(searchParams.get('asset'));
@@ -58,14 +59,19 @@ const Receive: React.FC = () => {
   const asset = explicitAsset || (tokenId ? getReceivingTokenAsset(network, tokenId) : toAssetId(`native:${network}`));
   useEffect(() => {
     setExternalDeposit(searchParams.get('direct') !== '1');
+    setSkipReceiveMethod(searchParams.get('direct') === '1');
     setAddress('');
     setOldBalance('');
   }, [network, accountNumber, asset, searchParams]);
-  const directReceive = () => {
+  const directReceive = (skipMethod = false) => {
     if (network === NETWORK_LIGHTNING) {
-      navigate('/receive-on-lightning-address');
-    } else setExternalDeposit(false);
+      navigate('/receive-on-lightning-address', { replace: skipMethod });
+    } else {
+      setSkipReceiveMethod(skipMethod);
+      setExternalDeposit(false);
+    }
   };
+  const backFromDirect = () => (skipReceiveMethod ? navigate('/home') : setExternalDeposit(true));
   const [imgSrc, setImgSrc] = useState('');
   const [oldBalance, setOldBalance] = useState<StringNumber>('');
   const { balance } = useBalance(network, accountNumber, BackgroundCaller);
@@ -187,7 +193,7 @@ const Receive: React.FC = () => {
 
   const networkTitle = `Receive on ${network.charAt(0).toUpperCase() + network.slice(1)}`;
 
-  const wrapPage = (content: React.ReactNode, title = networkTitle, onBack = () => setExternalDeposit(true)) => (
+  const wrapPage = (content: React.ReactNode, title = networkTitle, onBack = backFromDirect) => (
     <RadialGradientScreen network={network} className="home-screen receive-page">
       <ScreenSendHeader showBackButton={!externalDeposit} network={network} title={title} onBackPress={onBack} testID="receive-back-button" />
       <div className="home-subpage-shell receive-subpage">{content}</div>
@@ -243,7 +249,7 @@ const Receive: React.FC = () => {
         ))}
       </div>,
       'Layer to receive',
-      () => setExternalDeposit(true)
+      backFromDirect
     );
   }
   if ((network === NETWORK_STACKS || network === NETWORK_SPARK || network === NETWORK_ARK || network === NETWORK_ARK_MUTINYNET) && stacksTokenReceiveInfo) {

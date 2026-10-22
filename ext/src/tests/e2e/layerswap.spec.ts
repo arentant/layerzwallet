@@ -3,8 +3,8 @@ import { helperImportWallet } from './helpers';
 
 const btcToken = { symbol: 'BTC', asset: 'BTC', contract: 'bitcoin', decimals: 8 };
 const rbtcToken = { symbol: 'RBTC', asset: 'RBTC', contract: null, decimals: 18 };
-const btc = { name: 'BITCOIN_MAINNET', display_name: 'Bitcoin', type: 'bitcoin', tokens: [btcToken], token: btcToken };
-const rootstock = { name: 'ROOTSTOCK_MAINNET', display_name: 'Rootstock', type: 'evm', chain_id: '30', tokens: [rbtcToken], token: rbtcToken };
+const btc = { name: 'BITCOIN_MAINNET', display_name: 'Bitcoin', type: 'bitcoin', tokens: [btcToken], token: btcToken, deposit_methods: ['deposit_address', 'wallet'] };
+const rootstock = { name: 'ROOTSTOCK_MAINNET', display_name: 'Rootstock', type: 'evm', chain_id: '30', tokens: [rbtcToken], token: rbtcToken, deposit_methods: ['deposit_address', 'wallet'] };
 const tier = {
   min_amount: '0.0001',
   max_amount: '1',

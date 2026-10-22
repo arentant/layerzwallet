@@ -288,7 +288,7 @@ export function DepositForm({
   icons?: Partial<Record<DepositIconName, React.ReactNode>>;
   destinationIcon?: React.ReactNode;
   renderInstructions: (address: string) => React.ReactNode;
-  onDirect: () => void;
+  onDirect: (skipMethod?: boolean) => void;
   onClose: () => void;
   backRef?: React.MutableRefObject<(() => void) | undefined>;
 }) {
@@ -322,14 +322,18 @@ export function DepositForm({
   useLayoutEffect(() => {
     if (backRef) backRef.current = flow.stage === 'method' ? onClose : back;
   });
+  useLayoutEffect(() => {
+    if (flow.stage === 'direct') onDirect(true);
+  }, [flow.stage, onDirect]);
   const summaryRows = session?.tiers ? depositSummaryRows(session.tiers, session.source.token.symbol) : [];
-  const deposits = flow.sessions.filter((item) => item.destinationAsset === destination);
+  const deposits = flow.sessions.filter((item) => item.destinationAsset === destination && item.status !== 'expired');
   const depositGroups = [
     { title: 'Pending deposits', items: deposits.filter((item) => isActiveStatus(item.status)) },
     { title: 'Recent deposits', items: deposits.filter((item) => !isActiveStatus(item.status)) },
   ];
   const fundingVisible = session?.status === 'waiting' && !session.needsReview && !session.historyOnly;
   const title = flow.stage === 'method' ? 'Choose a funding method' : flow.stage === 'chain' ? 'Select network' : flow.stage === 'token' ? 'Select token' : 'Deposit instructions';
+  if (flow.stage === 'direct') return null;
   return (
     <section aria-label="Receive funding" className="receive-flow">
       <div className="receive-nav">
@@ -381,7 +385,7 @@ export function DepositForm({
               <span className="receive-chevron">{icons.chevron}</span>
             </div>
           </Button>
-          <Button className="receive-choice" aria-label="From the same network" onClick={onDirect}>
+          <Button className="receive-choice" aria-label="From the same network" onClick={() => onDirect()}>
             <div className="receive-option-content">
               <span className="receive-method-icon">{icons.direct}</span>
               <span className="receive-option-copy">
@@ -638,7 +642,7 @@ export function DepositForm({
             </details>
           ) : null}
           <div className="receive-footer">
-            <a href={`https://layerswap.io/app?swapId=${encodeURIComponent(session.id)}`} target="_blank" rel="noopener noreferrer" aria-label="Track deposit / get help from Layerswap">
+            <a href="https://layerswap.io/explorer" target="_blank" rel="noopener noreferrer" aria-label="Track deposit / get help from Layerswap">
               Track deposit {icons.chevron}
             </a>
             <Button className="receive-primary" onClick={onClose}>
