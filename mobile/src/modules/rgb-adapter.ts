@@ -6,7 +6,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 
 import { rgbBackupPassword } from '@shared/modules/rgb-backup-password';
 import { proxyRgbFacade } from '@shared/modules/rgb-facade-proxy';
-import { RGB_EVM_RPC_URLS, RGB_TESTNET_ENGINE_NETWORK, RGB_TESTNET_PROXY, RGB_TESTNET_VSS_URL } from '@shared/modules/rgb-testnet-endpoints';
+import { RGB_EVM_RPC_URLS, RGB_TESTNET_ENGINE_NETWORK, RGB_TESTNET_ESPLORA, RGB_TESTNET_PROXY, RGB_TESTNET_VSS_URL } from '@shared/modules/rgb-testnet-endpoints';
 import type { IRgbAdapter, IRgbAdapterCreateParams, IRgbWallet, RgbNetwork } from '@shared/types/rgb-adapter';
 
 const RGB_DATA_ROOT = 'rgb';
@@ -39,9 +39,13 @@ function vssUrlFor(params: IRgbAdapterCreateParams): string | null {
   return params.vssServerUrl ?? (params.network === 'testnet' ? RGB_TESTNET_VSS_URL : null);
 }
 
-/** Connection settings the SDK defaults get wrong or cannot know. */
+/**
+ * Connection settings the SDK defaults get wrong or cannot know. The SDK's
+ * signet indexer (UTEXO's Electrum server) stopped resolving in December
+ * 2026, so the testnet uses the Esplora server the extension uses.
+ */
 function engineEndpoints(network: RgbNetwork) {
-  return network === 'testnet' ? { proxyEndpoint: RGB_TESTNET_PROXY, evmRpcUrls: RGB_EVM_RPC_URLS } : { evmRpcUrls: RGB_EVM_RPC_URLS };
+  return network === 'testnet' ? { proxyEndpoint: RGB_TESTNET_PROXY, indexerUrl: RGB_TESTNET_ESPLORA, evmRpcUrls: RGB_EVM_RPC_URLS } : { evmRpcUrls: RGB_EVM_RPC_URLS };
 }
 
 function hex(bytes: Uint8Array, length = bytes.length): string {

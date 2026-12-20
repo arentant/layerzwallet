@@ -13,11 +13,14 @@ export const RGB_TESTNET_ENGINE_NETWORK = 'signet';
 export const RGB_TESTNET_PROXY = 'rpcs://sandbox.rgb-proxy.utexo.com/json-rpc';
 
 /**
- * Esplora for engines that cannot speak Electrum (the web engine).
- * mempool.space rate-limits a syncing wallet (429s, timeouts); Blockstream's
- * does not and sends CORS headers.
+ * Esplora for both engines: the web one cannot speak Electrum, and the SDK's
+ * signet Electrum default for the native one stopped resolving in December
+ * 2026. This is UTEXO's own server for the public signet (named by them on
+ * 2026-12-20); it sends CORS headers. Blockstream's
+ * (`https://blockstream.info/signet/api`) works too but caps requests per
+ * hour, which a few e2e runs in a row exceed.
  */
-export const RGB_TESTNET_ESPLORA = 'https://blockstream.info/signet/api';
+export const RGB_TESTNET_ESPLORA = 'https://sandbox.esplora-01.mint.utexo.com';
 
 /**
  * USDT on Bitcoin is a BFA asset: validating a consignment means checking the
