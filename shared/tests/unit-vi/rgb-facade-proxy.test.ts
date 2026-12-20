@@ -8,12 +8,12 @@ import { proxyRgbFacade } from '../../modules/rgb-facade-proxy';
 const SHARED = [
   'init', 'unlock', 'destroy', 'isDisposed', 'getNetwork', 'getNetworkInfo', 'getWalletIdentity', 'getBtcBalance', 'getAddress', 'listUnspents', 'createUtxos',
   'sendBtc', 'estimateFeeRate', 'listAssets', 'getAssetBalance', 'issueAssetNia', 'issueAssetIfa', 'inflate', 'blindReceive', 'witnessReceive', 'onchainReceive',
-  'onchainSend', 'decodeRGBInvoice', 'failTransfers', 'listTransactions', 'listTransfers', 'listOnchainTransfers', 'refresh', 'refreshWallet', 'refreshTransfers', 'syncWallet',
+  'onchainSend', 'onchainSendBatch', 'decodeRGBInvoice', 'failTransfers', 'listTransactions', 'listTransfers', 'listOnchainTransfers', 'refresh', 'refreshWallet', 'refreshTransfers', 'syncWallet',
 ]; // prettier-ignore
 const EXTENSIONS = ['exportBackupToFile', 'getBfaCapabilities', 'burn'];
 
 function makeFacade() {
-  const engine: Record<string, unknown> = { contractVersion: '1', protocol: 'RGB_L1', capabilities: {} };
+  const engine: Record<string, unknown> = { contractVersion: '2', protocol: 'RGB_L1', capabilities: {} };
   for (const name of [...SHARED, ...EXTENSIONS]) {
     engine[name] = function (this: unknown) {
       return this === engine ? `engine:${name}` : 'WRONG THIS';

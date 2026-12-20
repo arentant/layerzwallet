@@ -949,7 +949,7 @@ export class RgbWallet extends AbstractWallet implements InterfaceAccountBasedWa
         seen.add(key);
         out.push({
           tokenId: t.assetId ?? '',
-          amount: a.amount,
+          amount: a.amount === undefined ? undefined : Number(a.amount),
           decimals: metadata?.decimals ?? 0,
           name: metadata?.name,
           symbol: metadata?.symbol,
@@ -1289,7 +1289,9 @@ function incomingPending(balance: { future: number; spendable: number }): string
  * read as a fixed amount it skipped the amount screen and offered to send 0.
  */
 function embeddedAmount(decoded: { assignment?: { amount?: unknown } }): number | undefined {
-  const amount = decoded.assignment?.amount;
+  // A number up to rgb-sdk-core beta.12, a bigint since beta.13.
+  const raw = decoded.assignment?.amount;
+  const amount = typeof raw === 'bigint' ? Number(raw) : raw;
   return typeof amount === 'number' && amount > 0 ? amount : undefined;
 }
 

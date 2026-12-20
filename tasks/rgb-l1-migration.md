@@ -574,3 +574,30 @@ opt-in address reuse fixed at wallet creation):
 Extension e2e uses Blockstream's public signet Esplora, which answers 429
 after a few full runs in an hour. Failing tests with "Too Many Requests" in
 the page are that, not a regression: wait and run again.
+
+## 2026-12-20: SDK update to engine contract v2 (rgb-lib 0.3.0-beta.8 on both engines)
+
+Versions: rgb-sdk-rn beta.46, rgb-sdk-web beta.21, rgb-sdk-core beta.13,
+rgb-sdk (facade) beta.15, rgb-lib-wasm beta.8 (beta.9 exists, not taken: no
+SDK release names it). The four SDK packages move together: a v1 engine does
+not open under the v2 facade.
+
+What changed for us:
+
+- RGB amounts come back as `bigint`. The wallet class still works in `number`
+  (precise up to 2^53 base units); the request-amount check and the history
+  rows convert. A full move to `bigint` is open.
+- Web: a backup file is restored with the static `RgbLibWeb.restoreBackup()`
+  while the wallet is closed. State and backups made on rgb-lib-wasm beta.7
+  are not read: RGB state of older extension dev builds is gone.
+- `reuseAddresses` is fixed when a wallet is created and is stored in its file
+  and cloud backups. Decided: `false`. The extension passes it; mobile leaves
+  it out (new wallets get `false`, existing ones keep their value).
+- The web engine cannot replace a cloud backup it did not upload or restore
+  (no `replaceVersion`). The cloud copies of the old e2e seeds were made with
+  reuse on during the trial, so the RGB e2e tests have their own seeds now
+  (`ext/src/tests/e2e/rgb-e2e-seeds.ts`).
+- Mobile cloud backup key now comes from the BIP-39 seed; older backups are
+  read as legacy. A mobile backup still does not restore in the web engine.
+- iOS bindings build from the official RGB-Tools release again (the 404 on the
+  UTEXO fork no longer matters). Our build patch is carried over to beta.46.

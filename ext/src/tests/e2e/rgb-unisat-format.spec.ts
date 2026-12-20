@@ -1,12 +1,13 @@
 import { expect, test } from './fixtures';
 import { helperImportWallet } from './helpers';
+import { RGB_E2E_SEED } from './rgb-e2e-seeds';
 
 // UniSat writes its payment requests through URLSearchParams: the endpoint is
 // percent-encoded and the parameters come in another order than rgb-lib's.
 // Both wallets share the public signet, so ours has to read that spelling.
 test('rgb send reads a request spelled the way UniSat writes it', async ({ page, extensionId }) => {
   test.setTimeout(240_000);
-  await helperImportWallet(page, extensionId);
+  await helperImportWallet(page, extensionId, RGB_E2E_SEED);
   await page.goto(`chrome-extension://${extensionId}/popup.html`);
   await page.evaluate(async () => {
     const stored = (await chrome.storage.local.get('STORAGE_KEY_SETTINGS')).STORAGE_KEY_SETTINGS;

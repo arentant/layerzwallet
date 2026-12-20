@@ -1,6 +1,6 @@
 import { UTEXOWallet } from '@utexo/rgb-sdk';
 import { isEngineError } from '@utexo/rgb-sdk-core';
-import { RgbLibWeb } from '@utexo/rgb-sdk-web';
+import { RgbLibWeb, type RgbLibWebConfig } from '@utexo/rgb-sdk-web';
 
 import { rgbBackupPassword } from '@shared/modules/rgb-backup-password';
 import { proxyRgbFacade } from '@shared/modules/rgb-facade-proxy';
@@ -51,14 +51,22 @@ const vssUrlFor = (params: IRgbAdapterCreateParams) => params.vssServerUrl ?? (p
 
 // The engine keeps its state in IndexedDB under <masterFingerprint>/<network>,
 // so wallets of different seeds don't collide and no per-seed path is needed.
-async function open(params: IRgbAdapterCreateParams): Promise<Wallet> {
-  const engine = new RgbLibWeb({
+function engineConfig(params: IRgbAdapterCreateParams): RgbLibWebConfig {
+  return {
     mnemonic: params.mnemonic,
     vssUrl: vssUrlFor(params),
     evmRpcUrls: RGB_EVM_RPC_URLS,
+    // One reused bitcoin address would link all of the wallet's activity
+    // on-chain. The value is fixed in the wallet when it is created, and in
+    // its backups: a wallet made with `true` does not open with this.
+    reuseAddresses: false,
     // Signet's SDK default indexer is Electrum, which a browser cannot reach.
     ...(params.network === 'testnet' ? { network: RGB_TESTNET_ENGINE_NETWORK, proxyEndpoint: RGB_TESTNET_PROXY, indexerUrl: RGB_TESTNET_ESPLORA } : { network: 'mainnet' as const }),
-  });
+  };
+}
+
+async function open(params: IRgbAdapterCreateParams): Promise<Wallet> {
+  const engine = new RgbLibWeb(engineConfig(params));
   const wallet = new UTEXOWallet({ engine });
   await wallet.init();
   return wallet;
@@ -123,16 +131,8 @@ export async function importRgbBackup(sdk: IRgbWallet, mnemonic: string, network
   const previous = await (sdk as unknown as Wallet).exportBackup({ password });
   await sdk.dispose();
 
-  // The engine restores only between init() and the first connection, so each
-  // attempt gets its own short-lived instance.
-  const restore = async (data: Uint8Array) => {
-    const wallet = await open({ mnemonic, network });
-    try {
-      await wallet.restoreBackup({ bytes: data, password, overwrite: true });
-    } finally {
-      await wallet.dispose().catch(() => {});
-    }
-  };
+  // The engine restores a file only while the wallet is closed.
+  const restore = (data: Uint8Array) => RgbLibWeb.restoreBackup({ bytes: data, password, overwrite: true }, engineConfig({ mnemonic, network }));
 
   try {
     await restore(bytes);

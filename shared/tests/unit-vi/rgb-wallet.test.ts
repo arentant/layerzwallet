@@ -386,6 +386,25 @@ describe('RgbWallet', () => {
       expect(sdkWallet.witnessReceive).toHaveBeenLastCalledWith({ amount: 5, minConfirmations: 3 });
     });
 
+    it('reads request amounts that arrive as bigint (rgb-sdk-core beta.13 and later)', async () => {
+      const decoded = (amount: bigint) => ({
+        invoice: 'rgb:a',
+        assetId: 'rgb:asset',
+        assignment: { type: 'Fungible', amount },
+        recipientId: 'sb:utxob:abc',
+        network: 'testnet',
+        expirationTimestamp: null,
+        transportEndpoints: [],
+      });
+      const decodeRGBInvoice = vi.fn().mockResolvedValueOnce(decoded(250n)).mockResolvedValueOnce(decoded(0n));
+      installAdapter({ decodeRGBInvoice });
+      const w = new RgbWallet(NETWORK_RGB_TESTNET);
+      w.setSecret(MNEMONIC);
+      await w.init({} as any);
+      expect((await w.decodeInvoice('rgb:a'))?.amount).toBe(250);
+      expect((await w.decodeInvoice('rgb:a'))?.amount).toBeUndefined();
+    });
+
     it('a request that names an asset with the amount left open (decoded as 0) has no fixed amount', async () => {
       const send = vi.fn().mockResolvedValue({ txid: 'tx-open', batchTransferIdx: 1 });
       installAdapter({

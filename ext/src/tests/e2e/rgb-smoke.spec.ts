@@ -1,5 +1,6 @@
 import { expect, test } from './fixtures';
 import { helperImportWallet } from './helpers';
+import { RGB_E2E_CLOUD_SEED, RGB_E2E_SEED } from './rgb-e2e-seeds';
 
 // Smoke for the RGB_L1 web engine (rgb-sdk-web / rgb-lib-wasm): the wallet
 // must open and sync. Talks to UTEXO's public
@@ -11,7 +12,7 @@ test('rgb testnet wallet opens and syncs on the L1 web engine', async ({ page, e
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 
-  await helperImportWallet(page, extensionId);
+  await helperImportWallet(page, extensionId, RGB_E2E_SEED);
   await page.goto(`chrome-extension://${extensionId}/popup.html`);
   await page.evaluate(async () => {
     const stored = (await chrome.storage.local.get('STORAGE_KEY_SETTINGS')).STORAGE_KEY_SETTINGS;
@@ -32,7 +33,7 @@ test('rgb testnet wallet opens and syncs on the L1 web engine', async ({ page, e
 // backup: export it, feed it back, and the wallet must still open. A file that
 // is not a backup must be refused without losing the current state.
 test('rgb backup file exports and imports back', async ({ page, extensionId }) => {
-  await helperImportWallet(page, extensionId);
+  await helperImportWallet(page, extensionId, RGB_E2E_SEED);
   await page.goto(`chrome-extension://${extensionId}/popup.html`);
   await page.evaluate(async () => {
     const stored = (await chrome.storage.local.get('STORAGE_KEY_SETTINGS')).STORAGE_KEY_SETTINGS;
@@ -70,7 +71,7 @@ test('rgb backup file exports and imports back', async ({ page, extensionId }) =
 // as a file now (see webpack.config.js) and memory stays flat.
 test('rgb wallet survives being reopened', async ({ page, extensionId }) => {
   test.setTimeout(240_000);
-  await helperImportWallet(page, extensionId);
+  await helperImportWallet(page, extensionId, RGB_E2E_SEED);
   let crashed = false;
   page.on('crash', () => (crashed = true));
   // Count the reopens that really synced: a loop that dies early on a
@@ -101,12 +102,12 @@ test('rgb wallet survives being reopened', async ({ page, extensionId }) => {
 });
 
 // Cloud backup round trip on the web engine: upload, wipe this browser's RGB
-// state, restore. The seed is a public BIP39 test vector used for nothing else.
+// state, restore. The seed is used for nothing else.
 test('rgb cloud backup restores into an empty browser', async ({ page, extensionId }) => {
   test.setTimeout(180_000);
-  await helperImportWallet(page, extensionId);
-  const result = await page.evaluate(async () => {
-    const params = { mnemonic: 'letter advice cage absurd amount doctor acoustic avoid letter advice cage above', network: 'testnet' as const };
+  await helperImportWallet(page, extensionId, RGB_E2E_SEED);
+  const result = await page.evaluate(async (mnemonic) => {
+    const params = { mnemonic, network: 'testnet' as const };
     // The engine keeps every wallet in one IndexedDB database, under keys of
     // its own, so "empty browser" here means: drop the keys this wallet added.
     const req = <T>(r: IDBRequest<T>) => new Promise<T>((resolve, reject) => Object.assign(r, { onsuccess: () => resolve(r.result), onerror: () => reject(r.error) }));
@@ -141,7 +142,7 @@ test('rgb cloud backup restores into an empty browser', async ({ page, extension
     } finally {
       await restored.dispose();
     }
-  });
+  }, RGB_E2E_CLOUD_SEED);
   expect(result.wiped).toBe(true);
   expect(result.info.backupExists).toBe(true);
 });
@@ -152,7 +153,7 @@ test('rgb cloud backup restores into an empty browser', async ({ page, extension
 // check: the point is that it gets past decoding the amount-less request.
 test('rgb receive opens on a ready request; send takes an amount-less one', async ({ page, extensionId }) => {
   test.setTimeout(180_000);
-  await helperImportWallet(page, extensionId);
+  await helperImportWallet(page, extensionId, RGB_E2E_SEED);
   await page.goto(`chrome-extension://${extensionId}/popup.html`);
   await page.evaluate(async () => {
     const stored = (await chrome.storage.local.get('STORAGE_KEY_SETTINGS')).STORAGE_KEY_SETTINGS;
