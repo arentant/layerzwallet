@@ -601,3 +601,25 @@ What changed for us:
   read as legacy. A mobile backup still does not restore in the web engine.
 - iOS bindings build from the official RGB-Tools release again (the 404 on the
   UTEXO fork no longer matters). Our build patch is carried over to beta.46.
+
+### Checked on the iOS simulator after the update (2026-12-20, build of `ef0e96b6`)
+
+The wallet made on rgb-sdk-rn beta.45 (wallet17, signet) opened under beta.46
+with its assets and its history. Against the UniSat peer script:
+
+| Case                                                        | Result                                                                       | Txid (signet)                                                      |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| UniSat pays our request: 1.25 UNI1                          | "Incoming" at once, "Received" with the block (336034)                       | `b2ea392c48e90266d81b2743cd7ce054054c8cb8d5874a9d78c56fac44d17b2c` |
+| We pay UniSat's request that fixes asset and amount (3 UXT) | straight to confirm, "Waiting for the receiver", then "Sent" after their ACK | `92be66a10c4a6f69b96af211824a4aa22ffb4010d0cb4b13e328a7480dccb3fc` |
+| History                                                     | old and new transfers listed with the right amounts                          |                                                                    |
+
+Indexer: the SDK's signet default for the native engine
+(`ssl://stage.electrs-signet.mint.utexo.com:60602`) stopped resolving; every
+online call failed with "InvalidIndexer: not a valid electrum server". UTEXO
+said (2026-12-20) the default will be updated and named
+`https://sandbox.esplora-01.mint.utexo.com`. Both engines use it now. It has a
+short burst limit: one e2e test out of six got a 429 when all ran in parallel
+and passed alone.
+
+Not checked: Android, a wallet created fresh on beta.46, cloud backup restore
+on mobile, backup portability between the engines.
