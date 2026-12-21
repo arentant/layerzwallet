@@ -623,3 +623,31 @@ and passed alone.
 
 Not checked: Android, a wallet created fresh on beta.46, cloud backup restore
 on mobile, backup portability between the engines.
+
+## 2026-12-21: SDK update to rgb-lib 0.3.0-beta.9
+
+rn beta.47, web beta.22, core beta.14, facade beta.16 (rgb-lib-wasm beta.9,
+native bridge 14). The engine contract stays version 2; no code change was
+needed on our side.
+
+- **IFA and BFA have new schema ids** (RGB 0.11.2-rc.4). An IFA or BFA asset
+  of rgb-lib 0.3.0-beta.8 or older does not move between an old and a new
+  wallet in either direction (`UnknownRgbSchema`; an incoming transfer stays
+  pending). USDT on Bitcoin is BFA, so the wallet, the bridge and the other
+  wallet must be on the same rgb-lib. NIA, CFA and UDA are not affected. To
+  ask UTEXO: which rgb-lib the signet mint and bridge run now. Unknown: which
+  schema id UniSat's own stack knows.
+- IFA and BFA tickers can be `null`; we already fall back to the name.
+- The SDK's signet default indexer is now
+  `https://sandbox.esplora-01.mint.utexo.com` on both engines, the same
+  server we set ourselves. UTEXO also named an Electrum server for it:
+  `ssl://sandbox.electrs-01.mint.utexo.com:60602` (port answers; not used by
+  us, both engines stay on Esplora).
+- rn: error codes are spelled as rgb-lib spells them (`RGB_LIB_<Variant>`),
+  new code `SEND_CANCELLED`, Android `compileSdk` 36.
+- web: UTEXO call opening a wallet saved by beta.21 "not verified".
+
+Checked: mobile lint and unit (624); extension lint, unit (577), build, e2e 6
+of 6 on UTEXO's Esplora with one worker. Not checked: iOS and Android builds
+with the new bindings, wallet17 (created on beta.45) under beta.47, transfers
+against the UniSat peer.
